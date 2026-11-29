@@ -116,7 +116,7 @@ final class HerramientasCliente {
         return fallo == null;
     }
 
-    private ChatIAResponseDTO carta(String busqueda) {
+    ChatIAResponseDTO carta(String busqueda) {
         if (restauranteId == null) {
             return new ChatIAResponseDTO(Estado.CLARIFICATION_REQUIRED, "Selecciona un restaurante para consultar su carta.");
         }
@@ -140,7 +140,15 @@ final class HerramientasCliente {
         String detalles = coincidencias.stream().limit(LIMITE_PLATOS).map(this::describirPlato)
                 .collect(Collectors.joining(" "));
         String aviso = coincidencias.size() > LIMITE_PLATOS ? " Pide un plato o categoría para acotar la búsqueda." : "";
-        return new ChatIAResponseDTO(Estado.ANSWER, detalles + aviso);
+        var tarjetas = coincidencias.stream().limit(LIMITE_PLATOS)
+                .map(plato -> tarjetaCarta(plato, null)).toList();
+        return new ChatIAResponseDTO(Estado.ANSWER, detalles + aviso, null, null, null, null, null, null, tarjetas);
+    }
+
+    static ChatIAResponseDTO.PlatoChat tarjetaCarta(PlatoResponseDTO plato, String motivo) {
+        return new ChatIAResponseDTO.PlatoChat(plato.getId(), plato.getNombre(), plato.getCategoriaNombre(),
+                plato.getPrecio(), plato.getDisponible(), null, motivo, plato.getRestauranteId(),
+                plato.getIngredientes(), plato.getAlergenos());
     }
 
     private ChatIAResponseDTO restauranteNoDisponible() {

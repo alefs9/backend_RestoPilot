@@ -67,11 +67,12 @@ class PedidoServiceTest {
     @Mock private com.restopilot.backend.modules.reservas.repository.MesaRepository mesas;
     @Mock private com.restopilot.backend.modules.pagos.service.PagoService pagos;
     @Mock private com.restopilot.backend.modules.notificaciones.service.NotificacionService notificaciones;
+    @Mock private com.restopilot.backend.modules.pedidos.service.CotizarDeliveryService delivery;
 
     @org.junit.jupiter.api.BeforeEach
     void configurarServicio() {
         pedidoService = new PedidoService(pedidoRepository, restauranteRepository, platos, pedidoMapper,
-                currentUser, acceso, mesas, pagos, notificaciones, clock);
+                currentUser, acceso, mesas, pagos, notificaciones, clock, delivery);
     }
 
     @Test
@@ -111,6 +112,27 @@ class PedidoServiceTest {
         assertTrue(resultado.get(1).resultado().contains("ENTREGADO"));
         assertNull(resultado.get(2).pedido());
         assertEquals(EstadoPedido.LISTO, elegible.getEstado());
+    }
+
+    @Test
+    void precioDistintoAlResumenNoRegistraPedido() {
+        var local = new Restaurante();
+        local.setId(1L);
+        local.setActivo(true);
+        var plato = new Plato();
+        plato.setId(3L);
+        plato.setRestauranteId(1L);
+        plato.setNombre("Chaufa");
+        plato.setDisponible(true);
+        plato.setPrecio(new java.math.BigDecimal("17.00"));
+        when(restauranteRepository.findById(1L)).thenReturn(Optional.of(local));
+        when(platos.findById(3L)).thenReturn(Optional.of(plato));
+
+        var detalle = new com.restopilot.backend.modules.pedidos.dto.DetallePedidoRequestDTO(3L, 2, null);
+        var solicitud = new PedidoRequestDTO(1L, TipoEntrega.RECOGER, null, null, List.of(detalle));
+        assertThrows(BusinessRuleException.class, () -> pedidoService.crearPedido(solicitud,
+                java.util.Map.of(3L, new java.math.BigDecimal("16.50"))));
+        verify(pedidoRepository, never()).save(any());
     }
 
     @Test

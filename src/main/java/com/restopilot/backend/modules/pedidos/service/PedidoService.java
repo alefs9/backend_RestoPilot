@@ -35,12 +35,25 @@ public class PedidoService {
     private final PagoService pagos;
     private final NotificacionService notificaciones;
     private final Clock clock;
+    private final CotizarDeliveryService delivery;
 
     @Transactional
     public PedidoResponseDTO crearPedido(PedidoRequestDTO request) {
+        return crearPedido(request, null);
+    }
+
+    @Transactional
+    public PedidoResponseDTO crearPedido(PedidoRequestDTO request, java.util.Map<Long, BigDecimal> preciosConfirmados) {
+        return crearPedido(request, preciosConfirmados, null);
+    }
+
+    @Transactional
+    public PedidoResponseDTO crearPedido(PedidoRequestDTO request, java.util.Map<Long, BigDecimal> preciosConfirmados,
+                                         CotizarDeliveryService.Cotizacion envio) {
         Usuario cliente = currentUser.get();
-        Restaurante restaurante = restauranteRepository.findById(request.restauranteId())
-                .orElseThrow(() -> new ResourceNotFoundException("Restaurante no encontrado"));
+        var encontrado = envio == null ? restauranteRepository.findById(request.restauranteId())
+                : restauranteRepository.findByIdForUpdate(request.restauranteId());
+        Restaurante restaurante = encontrado.orElseThrow(() -> new ResourceNotFoundException("Restaurante no encontrado"));
         if (!Boolean.TRUE.equals(restaurante.getActivo())) {
             throw new BusinessRuleException("Lo sentimos, el restaurante se encuentra inactivo actualmente.");
         }
@@ -57,7 +70,20 @@ public class PedidoService {
         pedido.setLimiteCancelacion(LocalDateTime.now(clock).plusMinutes(5));
         pedido.setDetalles(new ArrayList<>());
         aplicarModalidad(pedido, request);
+        if (envio != null) {
+            if (request.tipoEntrega() != TipoEntrega.DELIVERY || !envio.destino().equals(pedido.getDireccionEntrega())) {
+                throw new BusinessRuleException("La dirección del pedido no coincide con la cotización.");
+            }
+            delivery.revalidar(request.restauranteId(), envio);
+            pedido.setTarifaDelivery(envio.tarifa());
+        }
         actualizarDetalles(pedido, request.detalles());
+        if (preciosConfirmados != null && pedido.getDetalles().stream().anyMatch(detalle -> {
+            var precioConfirmado = preciosConfirmados.get(detalle.getPlato().getId());
+            return precioConfirmado == null || precioConfirmado.compareTo(detalle.getPrecioUnitario()) != 0;
+        })) {
+            throw new BusinessRuleException("Cambió el precio de un plato. Revisa el carrito antes de volver a confirmar.");
+        }
         Pedido guardado = pedidoRepository.save(pedido);
         pagos.sincronizarPendiente(guardado);
         return pedidoMapper.toResponse(guardado);
@@ -144,6 +170,10 @@ public class PedidoService {
         }
         if (!pedido.getRestaurante().getId().equals(request.restauranteId())) {
             throw new BusinessRuleException("No se puede cambiar el restaurante del pedido.");
+        }
+        if (pedido.getTarifaDelivery() != null && (request.tipoEntrega() != TipoEntrega.DELIVERY
+                || request.direccionEntrega() == null || !request.direccionEntrega().strip().equals(pedido.getDireccionEntrega()))) {
+            throw new BusinessRuleException("La modalidad y dirección están asociadas a una tarifa de envío confirmada.");
         }
         aplicarModalidad(pedido, request);
         actualizarDetalles(pedido, request.detalles());
@@ -280,7 +310,7 @@ public class PedidoService {
         }
         pedido.getDetalles().clear();
         pedido.getDetalles().addAll(nuevos);
-        pedido.setTotal(total);
+        pedido.setTotal(pedido.getTarifaDelivery() == null ? total : total.add(pedido.getTarifaDelivery()));
     }
 
 }

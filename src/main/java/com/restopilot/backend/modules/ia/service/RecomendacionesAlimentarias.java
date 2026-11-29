@@ -80,8 +80,12 @@ final class RecomendacionesAlimentarias {
         String cuidado = exclusiones.isEmpty()
                 ? "Si tienes alguna alergia, confirma la preparación con el restaurante: la carta no certifica ausencia de trazas ni contaminación cruzada."
                 : "Para tus restricciones, confirma la preparación con el restaurante: la carta no certifica ausencia de trazas ni contaminación cruzada.";
+        var tarjetas = compatibles.stream().limit(LIMITE)
+                .map(plato -> HerramientasCliente.tarjetaCarta(plato, "Compatible según los datos registrados."))
+                .toList();
         return new ChatIAResponseDTO(Estado.ANSWER,
-                inicio + ", según la carta registrada:\n\n" + detalles + "\n\n" + cierre + "\n\n" + cuidado);
+                inicio + ", según la carta registrada:\n\n" + detalles + "\n\n" + cierre + "\n\n" + cuidado,
+                null, null, null, null, null, null, tarjetas);
     }
 
     private record PlatoEvaluado(PlatoResponseDTO plato, DiagnosticoAlimentario diagnostico) {}

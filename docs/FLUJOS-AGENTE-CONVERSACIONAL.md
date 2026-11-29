@@ -109,3 +109,36 @@ Definir tipo, umbral y duración hasta fin de turno. Avisar una vez por regla y 
 2. Carta, carrito, delivery, repetición y seguimiento de cliente.
 3. Operación de dueño/admin, cola, agenda, carta y pagos.
 4. Bloqueos, resumen del turno, comparaciones y avisos.
+
+## Cobertura de pruebas locales
+
+Las pruebas de navegador usaron Angular con viewport móvil, Spring y PostgreSQL
+locales, con cuentas y datos de demostración. Cuando se probó voz se simularon
+las interfaces de reconocimiento y síntesis del navegador.
+
+| Flujo | Comportamiento observado |
+| --- | --- |
+| Base compartida | El historial devuelve las tarjetas y rechaza el acceso de otra cuenta. La API también rechazó abrir o confirmar un borrador del dueño desde otro restaurante y desde otro usuario del mismo local. «Sigamos» recupera el formulario o el resumen vigente de delivery. Cambiar de local conserva los carritos e invalida la confirmación del anterior. |
+| Búsqueda | Se buscaron locales por nombre, plato y tipo de comida. «Mostrar más» recuperó coincidencias nuevas. La tarjeta mantuvo el restaurante activo hasta elegir otro. |
+| Reserva y seguimiento | Se creó, reprogramó y canceló una reserva desde el navegador. Se comprobó la elección por franja, la sugerencia del mismo horario al día siguiente y la recuperación tras perder disponibilidad. |
+| Carta | Pedir la carta sin restaurante permitió elegir uno y ver los platos en el mismo turno. «Agrégame dos» pidió aclaración con varias opciones y agregó dos unidades después de mostrar un plato inequívoco. |
+| Pedido para recoger y delivery | El navegador mostró productos, cantidades, precio, dirección y envío cuando correspondía. El backend rechazó cobertura retirada y aplicó la tarifa al monto por cobrar. Se confirmó delivery por transcripción simulada. La dirección se conservó al corregir un distrito sin cobertura. |
+| Repetición y cancelación | Se revisó y confirmó una cancelación. Al repetir se comprobaron precio actualizado, combinación con el carrito y selección de un sustituto. |
+| Cola y pagos | El panel marcó dos pedidos listos con una sola confirmación y registró un pago. La API rechazó un importe distinto del saldo y repetir la confirmación no duplicó la operación. |
+| Agenda y disponibilidad | Se registró una llegada, se completó una atención y se reactivó un plato desde sus tarjetas. |
+| Bloqueos | Se bloqueó y reabrió un subtramo por zona mediante la API. Las pruebas de integración comprobaron que las reservas existentes se conservan y que las mesas de otra zona siguen ofrecidas. |
+| Resumen y comparaciones | El resumen devolvió cola, agenda, cobros y avisos. En el navegador se abrieron un pedido y una reserva desde la comparación y se aplicó un filtro conservando las fechas. |
+| Avisos | Una regla de demora generó un aviso para un caso de prueba. La campana mostró un aviso nuevo, lo presentó una sola vez y limpió el contador al abrirlo. También se ajustó el umbral de reservas próximas, se comprobó un aviso único y se verificó que la regla desactivada no emitiera otro aviso. |
+
+Queda por comprobar el reconocimiento y la reproducción con micrófono y audio
+reales, así como los recorridos con las cuentas y los datos del entorno
+desplegado. Las migraciones 005 a 009 se aplicaron dos veces en un PostgreSQL
+aislado. La aplicación de esas migraciones y la configuración de zonas y
+cobertura de delivery en Supabase pertenecen al despliegue.
+
+La compilación de publicación de Angular se verificó con
+`RP_PUBLIC_ASSISTANT_API_URL=https://backend-restopilot.onrender.com/api/ia`.
+La variable debe estar disponible durante la compilación de Vercel. Antes de
+publicar el backend con `ddl-auto=validate`, aplicar las migraciones en orden.
+Después de publicar y configurar las zonas y tarifas, comprobar el acceso
+autenticado al historial y realizar una prueba por voz en el navegador.

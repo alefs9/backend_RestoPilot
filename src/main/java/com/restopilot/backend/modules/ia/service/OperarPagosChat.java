@@ -44,6 +44,9 @@ class OperarPagosChat {
 
     Turno consultar(String original, String normalizado, UUID chat, Long restaurante, Registro anterior) {
         var texto = normalizado.replaceFirst("^¿", "");
+        if (anterior != null && texto.matches("(sigamos|continuemos|retoma el pago)[.!? ]*")) {
+            return preparar(restaurante, anterior);
+        }
         if (texto.matches("(?s).*(sin pagar|pagos pendientes|falta cobrar|cuanto cobre|resumen de cobros|cobros del turno).*")) {
             return turno(restaurante, texto);
         }

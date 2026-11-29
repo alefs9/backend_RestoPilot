@@ -43,6 +43,18 @@ public class ReservaService {
     private final com.restopilot.backend.modules.notificaciones.service.NotificacionService notificaciones;
     private final CurrentUser currentUser;
     private final ExpiracionReservasService expiracion;
+    private final com.restopilot.backend.modules.reservas.repository.BloqueoReservaRepository bloqueos;
+
+    public static class HorarioNoDisponible extends BusinessRuleException {
+        public HorarioNoDisponible(String mensaje) { super(mensaje); }
+    }
+
+    private void verificarBloqueos(ReservaRequestDTO solicitud, Mesa mesa) {
+        var franjas = bloqueos.findByRestauranteIdAndFechaOrderByInicioAsc(solicitud.restauranteId(), solicitud.fecha());
+        if (franjas.stream().anyMatch(franja -> franja.afecta(mesa, solicitud.horaInicio(), solicitud.horaFin()))) {
+            throw new HorarioNoDisponible("El restaurante bloqueó ese horario para nuevas reservas.");
+        }
+    }
 
     /** Validación de escrituras: no permite registrar ni reprogramar en el pasado. */
     private void validarRestauranteYHorario(Restaurante restaurante, LocalDate fecha, LocalTime horaInicio, LocalTime horaFin) {
@@ -120,6 +132,7 @@ public class ReservaService {
                         .map(reserva -> reserva.getMesa().getId()).toList();
 
         Set<Long> mesasOcupadasSet = new HashSet<>(mesasOcupadasIds);
+        var franjas = bloqueos.findByRestauranteIdAndFechaOrderByInicioAsc(restauranteId, fecha);
 
         return mesasActivas.stream()
                 .filter(mesa -> mesa.getCapacidad() >= comensales)
@@ -130,6 +143,7 @@ public class ReservaService {
                         mesa.getCoordenadaX(),
                         mesa.getCoordenadaY(),
                         !mesasOcupadasSet.contains(mesa.getId())
+                                && franjas.stream().noneMatch(franja -> franja.afecta(mesa, horaInicio, horaFin))
                 ))
                 .collect(Collectors.toList());
     }
@@ -163,17 +177,19 @@ public class ReservaService {
 
         expiracion.expirarVencidas();
         var mesas = mesaRepository.findByRestauranteIdAndActivoTrue(restauranteId).stream()
-                .filter(mesa -> mesa.getCapacidad() >= comensales).map(Mesa::getId).toList();
+                .filter(mesa -> mesa.getCapacidad() >= comensales).toList();
         if (mesas.isEmpty()) return List.of();
         var reservasPorMesa = reservaRepository.findByRestauranteIdAndFechaOrderByHoraInicioAsc(restauranteId, fecha)
                 .stream().filter(reserva -> !reserva.getId().equals(excluirReserva)
                         && (reserva.getEstado() == EstadoReserva.PENDIENTE || reserva.getEstado() == EstadoReserva.CONFIRMADA))
                 .collect(Collectors.groupingBy(reserva -> reserva.getMesa().getId()));
+        var franjas = bloqueos.findByRestauranteIdAndFechaOrderByInicioAsc(restauranteId, fecha);
         var horas = new ArrayList<LocalTime>();
         for (long minuto = primerMinuto; minuto <= ultimoMinuto; minuto += 30) {
             var inicio = LocalTime.ofSecondOfDay(minuto * 60);
             var fin = inicio.plusMinutes(duracionMinutos);
-            if (mesas.stream().anyMatch(mesa -> reservasPorMesa.getOrDefault(mesa, List.of()).stream()
+            if (mesas.stream().anyMatch(mesa -> franjas.stream().noneMatch(franja -> franja.afecta(mesa, inicio, fin))
+                    && reservasPorMesa.getOrDefault(mesa.getId(), List.of()).stream()
                     .noneMatch(reserva -> reserva.getHoraInicio().isBefore(fin) && reserva.getHoraFin().isAfter(inicio)))) {
                 horas.add(inicio);
             }
@@ -191,7 +207,7 @@ public class ReservaService {
         Usuario cliente = currentUser.get();
         if (cliente.getRol() != Rol.CLIENTE) acceso.exigirGestion(request.restauranteId());
 
-        Restaurante restaurante = restauranteRepository.findById(request.restauranteId())
+        Restaurante restaurante = restauranteRepository.findByIdForUpdate(request.restauranteId())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Restaurante con ID " + request.restauranteId() + " no encontrado"));
 
@@ -208,6 +224,7 @@ public class ReservaService {
         if (Boolean.FALSE.equals(mesa.getActivo())) {
             throw new BusinessRuleException("La mesa seleccionada no se encuentra activa para reservas.");
         }
+        verificarBloqueos(request, mesa);
 
         if (request.numeroComensales() > mesa.getCapacidad()) {
             throw new BusinessRuleException(
@@ -222,7 +239,7 @@ public class ReservaService {
 
         if (reservaRepository.existsReservaSolapada(
                 mesa.getId(), request.fecha(), request.horaInicio(), request.horaFin(), estadosBloqueantes)) {
-            throw new BusinessRuleException("La mesa seleccionada ya se encuentra reservada en el horario solicitado.");
+            throw new HorarioNoDisponible("La mesa seleccionada ya se encuentra reservada en el horario solicitado.");
         }
 
         Reserva reserva = Reserva.builder()
@@ -299,7 +316,10 @@ public class ReservaService {
             throw new BusinessRuleException("No se puede cambiar el restaurante de una reserva.");
         }
 
+        restauranteRepository.findByIdForUpdate(restaurante.getId()).orElseThrow();
         validarRestauranteYHorario(restaurante, request.fecha(), request.horaInicio(), request.horaFin());
+        boolean mismoHorario = reserva.getFecha().equals(request.fecha()) && reserva.getHoraInicio().equals(request.horaInicio())
+                && reserva.getHoraFin().equals(request.horaFin()) && reserva.getMesa().getId().equals(request.mesaId());
 
         // Validar mesa asignada
         Mesa mesa = mesaRepository.findByIdForUpdate(request.mesaId())
@@ -313,6 +333,7 @@ public class ReservaService {
         if (Boolean.FALSE.equals(mesa.getActivo())) {
             throw new BusinessRuleException("La mesa seleccionada no se encuentra activa para reservas.");
         }
+        if (!mismoHorario) verificarBloqueos(request, mesa);
 
         // Validar capacidad de comensales
         if (request.numeroComensales() > mesa.getCapacidad()) {
@@ -329,7 +350,7 @@ public class ReservaService {
 
         if (reservaRepository.existsReservaSolapadaExcluyendoId(
                 mesa.getId(), reserva.getId(), request.fecha(), request.horaInicio(), request.horaFin(), estadosBloqueantes)) {
-            throw new BusinessRuleException("La mesa seleccionada ya se encuentra reservada en el horario solicitado.");
+            throw new HorarioNoDisponible("La mesa seleccionada ya se encuentra reservada en el horario solicitado.");
         }
 
         // Actualizar datos de la reserva

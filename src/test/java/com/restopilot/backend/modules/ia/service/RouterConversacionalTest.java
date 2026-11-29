@@ -43,9 +43,15 @@ class RouterConversacionalTest {
         when(chats.guardar(any(), nullable(ConversacionesAgente.Estado.class), anyString(),
                 any(), nullable(String.class), nullable(UUID.class), anyBoolean(), nullable(Long.class))).thenAnswer(call -> {
             var respuesta = call.getArgument(3, ChatIAResponseDTO.class);
+            var anterior = call.getArgument(1, ConversacionesAgente.Estado.class);
+            boolean actualiza = call.getArgument(6);
+            UUID confirmacion = actualiza ? call.getArgument(5) : anterior == null ? null : anterior.confirmacion();
+            Long local = call.getArgument(7);
             estado = new ConversacionesAgente.Estado(
                     new ConversacionesAgente.Resumen(id, "Chat", OffsetDateTime.now()),
-                    call.getArgument(4), call.getArgument(5), respuesta.mensaje(), 0, call.getArgument(7));
+                    actualiza ? call.getArgument(4) : anterior == null ? null : anterior.borrador(),
+                    confirmacion, confirmacion == null ? null : actualiza ? respuesta.mensaje() : anterior.resumenConfirmacion(),
+                    0, local == null && anterior != null ? anterior.restauranteId() : local);
             return id;
         });
         when(chats.estado(any(), eq(id), eq(false))).thenAnswer(call -> estado);
@@ -102,7 +108,7 @@ class RouterConversacionalTest {
     void elegirRestauranteConservaElLocalParaLaSiguienteConsultaSinReservar() {
         var cliente = mock(AgenteClienteService.class);
         var router = new RouterConversacional(beans.getBeanProvider(ChatModel.class), chats, reservas, platos,
-                restaurantes, cliente, mock(AgenteIAService.class), mock(SeguimientoPedidosChat.class), mock(SeguimientoReservasChat.class), mock(OperarPedidosChat.class), mock(OperarReservasChat.class), mock(OperarCartaChat.class), mock(OperarPagosChat.class), mock(ResumenTurnoChat.class));
+                restaurantes, cliente, mock(AgenteIAService.class), mock(SeguimientoPedidosChat.class), mock(SeguimientoReservasChat.class), mock(OperarPedidosChat.class), mock(OperarReservasChat.class), mock(OperarCartaChat.class), mock(OperarPagosChat.class), mock(ResumenTurnoChat.class), mock(CarritoConversacional.class), mock(CompararPeriodosChat.class), mock(BloquearHorariosChat.class), mock(AvisosOperativosChat.class));
         when(restaurantes.listar()).thenReturn(List.of(
                 new RestauranteResponseDTO(1L, "RestoPilot Central", null, true, true, true, false, null, null)));
         when(cliente.datosRestaurante("HORARIO", 1L))
@@ -141,6 +147,118 @@ class RouterConversacionalTest {
     }
 
     @Test
+    void busquedaAmpliaPideUnaPreferenciaYAceptaUnaRespuestaBreve() {
+        when(restaurantes.listar()).thenReturn(List.of(
+                new RestauranteResponseDTO(1L, "Chifa Demo", null, true, true, true, false, null, null)));
+        var router = router();
+        var ambito = new ConversacionesAgente.Ambito(3L, "CLIENTE", null);
+
+        var pregunta = router.enviar(ambito, null, "Quiero buscar un restaurante", null);
+        assertEquals(ChatIAResponseDTO.Estado.CLARIFICATION_REQUIRED, pregunta.respuesta().estado());
+        assertTrue(pregunta.respuesta().mensaje().contains("Qué tipo de comida"));
+        var recomendacion = router.enviar(ambito, id, "Chifa", null);
+        assertEquals("Chifa Demo", recomendacion.respuesta().restaurantes().getFirst().nombre());
+        verifyNoInteractions(modelo);
+    }
+
+    @Test
+    void ofreceLocalesConDeliveryYAbreSuCartaAlElegir() {
+        var local = new RestauranteResponseDTO(1L, "Central", null, true, true, true, true, null, null);
+        var sinDelivery = new RestauranteResponseDTO(2L, "Solo salón", null, true, true, true, false, null, null);
+        when(restaurantes.listar()).thenReturn(List.of(local, sinDelivery));
+        when(restaurantes.consultar(1L)).thenReturn(local);
+        when(restaurantes.consultar(2L)).thenReturn(sinDelivery);
+        var plato = new PlatoResponseDTO();
+        plato.setId(4L);
+        plato.setNombre("Chaufa");
+        plato.setDisponible(true);
+        when(platos.listar(1L, null)).thenReturn(List.of(plato));
+        var router = router();
+        var ambito = new ConversacionesAgente.Ambito(3L, "CLIENTE", null);
+
+        var inicio = router.enviar(ambito, null, "Quiero delivery", null);
+        assertEquals(List.of(1L), inicio.respuesta().restaurantes().stream().map(ChatIAResponseDTO.OpcionRestaurante::id).toList());
+        var rechazado = router.enviar(ambito, id, "Escoge Solo salón", null);
+        assertNull(rechazado.restauranteId());
+        var elegido = router.enviar(ambito, id, "Escoge Central", null);
+        assertEquals(1L, elegido.restauranteId());
+        assertEquals("Chaufa", elegido.respuesta().platos().getFirst().nombre());
+    }
+
+    @Test
+    void buscaPorNombreOPlatoDisponibleSinCambiarElLocalActivo() {
+        var locales = List.of(
+                new RestauranteResponseDTO(1L, "La Terraza", null, true, true, true, false, null, null),
+                new RestauranteResponseDTO(2L, "Ágora Central", null, true, true, true, false, null, null));
+        when(restaurantes.listar()).thenReturn(locales);
+        var tiradito = new PlatoResponseDTO();
+        tiradito.setNombre("Tiradito clásico");
+        tiradito.setDisponible(true);
+        when(platos.listarPorRestaurante(1L)).thenReturn(List.of(tiradito));
+        var router = router();
+        var ambito = new ConversacionesAgente.Ambito(3L, "CLIENTE", null);
+
+        var nombre = router.enviar(ambito, null, "Busca el restaurante Agora", 1L);
+        assertEquals(2L, nombre.respuesta().restaurantes().getFirst().id());
+        assertEquals(1L, nombre.restauranteId());
+        var plato = router.enviar(ambito, id, "Busca restaurantes con tiradito", 1L);
+        assertEquals(1L, plato.respuesta().restaurantes().getFirst().id());
+        assertTrue(plato.respuesta().restaurantes().getFirst().motivo().contains("Tiradito clásico"));
+        verifyNoInteractions(modelo);
+    }
+
+    @Test
+    void mostrarMasRestaurantesConservaElAntojoYNoRepiteLocales() {
+        var locales = java.util.stream.LongStream.rangeClosed(1, 7)
+                .mapToObj(numero -> new RestauranteResponseDTO(numero, "Chifa " + numero, null,
+                        true, true, true, false, null, null)).toList();
+        when(restaurantes.listar()).thenReturn(locales);
+        var router = router();
+        var ambito = new ConversacionesAgente.Ambito(3L, "CLIENTE", null);
+
+        var primera = router.enviar(ambito, null, "Quiero un chifita", null).respuesta().restaurantes();
+        assertEquals(5, primera.size());
+        assertNotNull(primera.getFirst().motivo());
+        assertTrue(primera.getLast().hayMas());
+        when(chats.ultimaRecomendacion(id)).thenReturn(primera);
+        var siguiente = router.enviar(ambito, id, "Muéstrame más", null).respuesta().restaurantes();
+        assertEquals(List.of(6L, 7L), siguiente.stream().map(ChatIAResponseDTO.OpcionRestaurante::id).toList());
+        assertFalse(siguiente.getLast().hayMas());
+        verifyNoInteractions(modelo);
+    }
+
+    @Test
+    void sigamosVuelveAlResumenSinGenerarOtraConfirmacion() {
+        var token = UUID.randomUUID();
+        estado = new ConversacionesAgente.Estado(new ConversacionesAgente.Resumen(id, "Chat", OffsetDateTime.now()),
+                null, token, "Resumen original", 0, 1L);
+        var resumen = new ChatIAResponseDTO(ChatIAResponseDTO.Estado.ANSWER, "Resumen original");
+        when(chats.respuestaDeConfirmacion(id, "Resumen original")).thenReturn(resumen);
+
+        var turno = router().enviar(new ConversacionesAgente.Ambito(3L, "CLIENTE", null), id, "Sigamos", 1L);
+        assertEquals(token, turno.confirmacion());
+        assertEquals(resumen, turno.respuesta());
+        verifyNoInteractions(modelo, reservas);
+    }
+
+    @Test
+    void descartarBorradorInvalidaSuConfirmacionSinEjecutarlo() throws Exception {
+        var token = UUID.randomUUID();
+        var borrador = new RouterConversacional.Borrador(RouterConversacional.Tipo.RESERVA, 1L, "La Terraza",
+                null, null, null, 2, null, null, List.of());
+        estado = new ConversacionesAgente.Estado(new ConversacionesAgente.Resumen(id, "Chat", OffsetDateTime.now()),
+                json.writeValueAsString(borrador), token, "Resumen original", 0, 1L);
+
+        var turno = router().enviar(new ConversacionesAgente.Ambito(3L, "CLIENTE", null), id, "Descarta el borrador", null);
+
+        assertNull(turno.confirmacion());
+        assertEquals(1L, turno.restauranteId());
+        assertNull(estado.borrador());
+        assertTrue(turno.respuesta().mensaje().contains("Descarté el borrador"));
+        verifyNoInteractions(modelo, reservas);
+    }
+
+    @Test
     void unaTranscripcionDudosaNoPuedeRegenerarNiEjecutarUnaConfirmacion() {
         var token = UUID.randomUUID();
         estado = new ConversacionesAgente.Estado(new ConversacionesAgente.Resumen(id, "Chat", OffsetDateTime.now()),
@@ -150,6 +268,40 @@ class RouterConversacionalTest {
         assertEquals(token, turno.confirmacion());
         assertEquals("Resumen original", turno.resumenConfirmacion());
         verifyNoInteractions(modelo, reservas);
+    }
+
+    @Test
+    void unaInterpretacionSinNombreReutilizaElRestauranteDelChat() {
+        var local = new RestauranteResponseDTO(1L, "La Terraza", null, true, true, true, false, null, null);
+        when(restaurantes.listar()).thenReturn(List.of(local));
+        interpretar("{\"tipo\":\"RESERVA\",\"restaurante\":\"\"}", "{}");
+        var router = router();
+        var ambito = new ConversacionesAgente.Ambito(3L, "CLIENTE", null);
+
+        var elegido = router.enviar(ambito, null, "Escoge La Terraza", null);
+        var reserva = router.enviar(ambito, elegido.conversacionId(), "Quiero reservar", null);
+
+        assertEquals(1L, reserva.restauranteId());
+        assertTrue(reserva.respuesta().mensaje().contains("para cuántas personas"));
+    }
+
+    @Test
+    void priorizaHorasEnLaFranjaFlexibleElegidaPorElCliente() {
+        var fecha = LocalDate.now(java.time.ZoneId.of("America/Lima")).plusDays(1);
+        var local = new RestauranteResponseDTO(1L, "La Terraza", null, true, true, true, false, null, null);
+        when(restaurantes.listar()).thenReturn(List.of(local));
+        interpretar("{\"tipo\":\"RESERVA\",\"personas\":2}", "{}");
+        var horas = List.of(java.time.LocalTime.of(10, 0), java.time.LocalTime.of(15, 0), java.time.LocalTime.of(19, 0));
+        when(reservas.consultarHorariosDisponibles(1L, fecha, 2, 90)).thenReturn(horas);
+        var router = router();
+        var ambito = new ConversacionesAgente.Ambito(3L, "CLIENTE", null);
+        router.enviar(ambito, null, "Quiero reservar para dos", 1L);
+
+        var propuestas = router.enviar(ambito, id, "Mañana por la tarde", null);
+        assertEquals(List.of(horas.get(1)), propuestas.respuesta().horarios().stream()
+                .map(ChatIAResponseDTO.OpcionHorario::hora).toList());
+        assertTrue(propuestas.respuesta().mensaje().contains("por la tarde"));
+        assertNull(propuestas.confirmacion());
     }
 
     @Test
@@ -230,7 +382,7 @@ class RouterConversacionalTest {
 
     private RouterConversacional router() {
         return new RouterConversacional(beans.getBeanProvider(ChatModel.class), chats, reservas, platos,
-                restaurantes, mock(AgenteClienteService.class), mock(AgenteIAService.class), mock(SeguimientoPedidosChat.class), mock(SeguimientoReservasChat.class), mock(OperarPedidosChat.class), mock(OperarReservasChat.class), mock(OperarCartaChat.class), mock(OperarPagosChat.class), mock(ResumenTurnoChat.class));
+                restaurantes, mock(AgenteClienteService.class), mock(AgenteIAService.class), mock(SeguimientoPedidosChat.class), mock(SeguimientoReservasChat.class), mock(OperarPedidosChat.class), mock(OperarReservasChat.class), mock(OperarCartaChat.class), mock(OperarPagosChat.class), mock(ResumenTurnoChat.class), mock(CarritoConversacional.class), mock(CompararPeriodosChat.class), mock(BloquearHorariosChat.class), mock(AvisosOperativosChat.class));
     }
 
     private void interpretar(String primero, String segundo) {

@@ -175,6 +175,7 @@ public class AgenteClienteService {
         if (consulta.matches("(escoge|elige|elige un|escoge un|selecciona|selecciona un) restaurante[?!. ]*")
                 || consulta.matches("(?s).*(quiero|quisiera) (buscar|elegir|escoger|seleccionar) (un |el )?restaurante[?!. ]*")
                 || consulta.matches("(?s).*(que|cuales) restaurantes (hay( disponibles| abiertos( ahora)?)?|estan disponibles|estan abiertos( ahora)?|puedo elegir)[?!. ]*")
+                || consulta.matches("(?:quiero )?(?:ver|muestra|muestrame) todos los restaurantes[?!. ]*")
                 || consulta.matches("(?s).*(lista|listar|muestra|muestrame|dime) (los )?restaurantes"
                         + "( disponibles| abiertos| abiertos ahora)?[?!. ]*")) {
             return listarRestaurantes(consulta.contains("abiertos"));

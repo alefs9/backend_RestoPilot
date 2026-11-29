@@ -39,7 +39,11 @@ class OperarPagosChatTest {
         var referencia = flujo.consultar("S/ 40", "s/ 40", null, 1L, diferencia.registro());
         assertFalse(referencia.listo());
         assertTrue(referencia.respuesta().mensaje().contains("referencia"));
-        var resumen = flujo.consultar("referencia AB12", "referencia ab12", null, 1L, referencia.registro());
+        var retomado = flujo.consultar("Sigamos", "sigamos", null, 1L, referencia.registro());
+        assertFalse(retomado.listo());
+        assertEquals(referencia.registro(), retomado.registro());
+        assertTrue(retomado.respuesta().mensaje().contains("referencia"));
+        var resumen = flujo.consultar("referencia AB12", "referencia ab12", null, 1L, retomado.registro());
         assertTrue(resumen.listo());
         assertEquals("AB12", resumen.registro().referencia());
         verify(pagos, never()).registrarPago(anyLong(), any(), anyBoolean());

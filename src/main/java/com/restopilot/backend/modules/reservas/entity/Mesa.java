@@ -23,6 +23,9 @@ public class Mesa {
     @JoinColumn(name = "restaurante_id", nullable = false)
     private Restaurante restaurante;
 
+    @Column(length = 80)
+    private String zona;
+
     // Numero visible de la mesa en el salon (ej: Mesa 1, Mesa 2...)
     @Column(name = "numero", nullable = false)
     private Integer numero;

@@ -57,4 +57,41 @@ class ConversacionesPostgresTest {
         }
         assertThrows(ResponseStatusException.class, () -> chats.abrir(ambito, id));
     }
+    @Test
+    void venceElBorradorAntesQueElHistorial() {
+        var dataSource = new DriverManagerDataSource(System.getenv("RESTOPILOT_CHAT_TEST_JDBC"),
+                System.getenv("RESTOPILOT_CHAT_TEST_USER"), System.getenv("RESTOPILOT_CHAT_TEST_PASSWORD"));
+        var jdbc = new JdbcTemplate(dataSource);
+        var tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        var chats = new ConversacionesAgente(jdbc, new ObjectMapper().findAndRegisterModules());
+        var ambito = new ConversacionesAgente.Ambito(874323L, "CLIENTE", null);
+        var token = UUID.randomUUID();
+        var resumen = new ChatIAResponseDTO(ChatIAResponseDTO.Estado.ANSWER, "Revisar pedido.");
+
+        try {
+            tx.executeWithoutResult(transaction -> {
+                transaction.setRollbackOnly();
+                var id = chats.guardar(ambito, null, "Prepara mi pedido", resumen, "borrador", token, true, 8765L);
+                jdbc.update("UPDATE restopilot.agente_conversaciones SET borrador_en = CURRENT_TIMESTAMP - INTERVAL '31 minutes' WHERE id = ?", id);
+                var recuperada = chats.abrir(ambito, id);
+                assertEquals(2, recuperada.mensajes().size());
+                assertNull(recuperada.confirmacion());
+                assertNull(recuperada.resumenConfirmacion());
+                assertThrows(ResponseStatusException.class, () -> chats.confirmar(ambito, id, token, anterior -> {
+                    throw new AssertionError("Un borrador vencido no se debe ejecutar.");
+                }));
+
+                chats.purgar();
+                assertEquals(2, chats.abrir(ambito, id).mensajes().size());
+                jdbc.update("UPDATE restopilot.agente_conversaciones SET actualizado_en = CURRENT_TIMESTAMP - INTERVAL '91 days' WHERE id = ?", id);
+                assertThrows(ResponseStatusException.class, () -> chats.abrir(ambito, id));
+                chats.purgar();
+                assertEquals(0, jdbc.queryForObject(
+                        "SELECT count(*) FROM restopilot.agente_mensajes WHERE conversacion_id = ?", Integer.class, id));
+            });
+        } finally {
+            assertTrue(chats.listar(ambito).isEmpty());
+        }
+    }
+
 }

@@ -38,7 +38,8 @@ public class RouterConversacional {
             PLATO para cambiar disponibilidad, CONTINUAR para corregir/completar el borrador,
             ABANDONAR cuando pide descartar el borrador. Nunca decidas ejecutar o confirmar.
             Campos opcionales: restaurante (nombre), plato (nombre), fecha (ISO), hora (HH:mm, 24 h),
-            personas (entero), disponible (booleano). Interpreta fechas relativas con la fecha de Lima del contexto.
+            personas (entero), disponible (booleano), franja (MANANA, TARDE o NOCHE).
+            Incluye franja solo si el usuario pide ese tramo flexible. Interpreta fechas relativas con la fecha de Lima.
             Elegir un restaurante o preguntar por su horario no solicita una reserva.
             Usa CONTINUAR para corregir datos o elegir una opción de un borrador activo, incluida la reprogramación.
             Usa RESERVA o PLATO si pide iniciar una acción distinta aunque haya un borrador.
@@ -61,14 +62,71 @@ public class RouterConversacional {
     private final OperarCartaChat operarCarta;
     private final OperarPagosChat operarPagos;
     private final ResumenTurnoChat resumenTurno;
+    private final CarritoConversacional carrito;
+    private final CompararPeriodosChat comparaciones;
+    private final BloquearHorariosChat bloqueos;
+    private final AvisosOperativosChat avisos;
 
-    enum Tipo { CONSULTA, RESERVA, PLATO, CANCELAR_PEDIDO, CANCELAR_RESERVA, MOVER_RESERVA, ESTADO_PEDIDOS, REGISTRAR_LLEGADA, COMPLETAR_ATENCION, DISPONIBILIDAD_CARTA, REGISTRAR_PAGO, CONTINUAR, ABANDONAR }
+    enum Tipo { CONSULTA, CONSULTA_CARTA, CONSULTA_CARTA_DELIVERY, RESERVA, PLATO, CANCELAR_PEDIDO, CANCELAR_RESERVA, MOVER_RESERVA, ESTADO_PEDIDOS, REGISTRAR_LLEGADA, COMPLETAR_ATENCION, DISPONIBILIDAD_CARTA, REGISTRAR_PAGO, CARRITO, BLOQUEO_HORARIO, AVISO_OPERATIVO, CONTINUAR, ABANDONAR }
     public record Interpretacion(Tipo tipo, String restaurante, String plato, LocalDate fecha,
-                                 LocalTime hora, Integer personas, Boolean disponible) {}
+                                 LocalTime hora, Integer personas, Boolean disponible, FranjaReserva franja) {
+        public Interpretacion(Tipo tipo, String restaurante, String plato, LocalDate fecha,
+                              LocalTime hora, Integer personas, Boolean disponible) {
+            this(tipo, restaurante, plato, fecha, hora, personas, disponible, null);
+        }
+    }
+    public enum FranjaReserva {
+        MANANA("la mañana", 0, 12), TARDE("la tarde", 12, 18), NOCHE("la noche", 18, 24);
+
+        private final String etiqueta;
+        private final int inicio;
+        private final int fin;
+
+        FranjaReserva(String etiqueta, int inicio, int fin) {
+            this.etiqueta = etiqueta;
+            this.inicio = inicio;
+            this.fin = fin;
+        }
+
+        boolean incluye(LocalTime hora) {
+            return hora.getHour() >= inicio && hora.getHour() < fin;
+        }
+    }
     record Borrador(Tipo tipo, Long restauranteId, String restaurante, String plato,
                     LocalDate fecha, LocalTime hora, Integer personas, Boolean disponible, Long objetivo,
                     List<String> opciones, ReservaService.HorarioReserva horarioOriginal, OperarPedidosChat.Cambio cambioPedidos, OperarCartaChat.Cambio cambioCarta,
-                    OperarPagosChat.Registro registroPago) {
+                    OperarPagosChat.Registro registroPago, CarritoConversacional.Borrador carrito, BloquearHorariosChat.Cambio bloqueo,
+                    FranjaReserva franja) {
+        Borrador(Tipo tipo, Long restauranteId, String restaurante, String plato, LocalDate fecha,
+                 LocalTime hora, Integer personas, Boolean disponible, Long objetivo, List<String> opciones,
+                 ReservaService.HorarioReserva horarioOriginal, OperarPedidosChat.Cambio cambioPedidos,
+                 OperarCartaChat.Cambio cambioCarta, OperarPagosChat.Registro registroPago, CarritoConversacional.Borrador carrito,
+                 BloquearHorariosChat.Cambio bloqueo) {
+            this(tipo, restauranteId, restaurante, plato, fecha, hora, personas, disponible, objetivo, opciones,
+                    horarioOriginal, cambioPedidos, cambioCarta, registroPago, carrito, bloqueo, null);
+        }
+
+        Borrador conFranja(FranjaReserva valor) {
+            return new Borrador(tipo, restauranteId, restaurante, plato, fecha, hora, personas, disponible, objetivo,
+                    opciones, horarioOriginal, cambioPedidos, cambioCarta, registroPago, carrito, bloqueo, valor);
+        }
+
+        Borrador(Tipo tipo, Long restauranteId, String restaurante, String plato, LocalDate fecha,
+                 LocalTime hora, Integer personas, Boolean disponible, Long objetivo, List<String> opciones,
+                 ReservaService.HorarioReserva horarioOriginal, OperarPedidosChat.Cambio cambioPedidos,
+                 OperarCartaChat.Cambio cambioCarta, OperarPagosChat.Registro registroPago, CarritoConversacional.Borrador carrito) {
+            this(tipo, restauranteId, restaurante, plato, fecha, hora, personas, disponible, objetivo, opciones,
+                    horarioOriginal, cambioPedidos, cambioCarta, registroPago, carrito, null);
+        }
+
+        Borrador(Tipo tipo, Long restauranteId, String restaurante, String plato, LocalDate fecha,
+                 LocalTime hora, Integer personas, Boolean disponible, Long objetivo, List<String> opciones,
+                 ReservaService.HorarioReserva horarioOriginal, OperarPedidosChat.Cambio cambioPedidos,
+                 OperarCartaChat.Cambio cambioCarta, OperarPagosChat.Registro registroPago) {
+            this(tipo, restauranteId, restaurante, plato, fecha, hora, personas, disponible, objetivo, opciones,
+                    horarioOriginal, cambioPedidos, cambioCarta, registroPago, null);
+        }
+
         Borrador(Tipo tipo, Long restauranteId, String restaurante, String plato, LocalDate fecha,
                  LocalTime hora, Integer personas, Boolean disponible, Long objetivo, List<String> opciones,
                  ReservaService.HorarioReserva horarioOriginal, OperarPedidosChat.Cambio cambioPedidos,
@@ -101,6 +159,17 @@ public class RouterConversacional {
     public Turno enviar(ConversacionesAgente.Ambito ambito, UUID id, String mensaje, Long restauranteSeleccionado) {
         var estado = id == null ? null : chats.estado(ambito, id, false);
         var anterior = estado == null || estado.borrador() == null ? null : chats.leer(estado.borrador(), Borrador.class);
+        var comando = normalizar(mensaje).replaceFirst("^¿", "").replaceAll("[.!? ]+$", "");
+        if (comando.matches("(?:quiero )?(?:descarta|descartar|cancela|cancelar) (?:el |mi |este )?borrador")) {
+            boolean pendiente = anterior != null;
+            var texto = pendiente ? "Descarté el borrador. ¿Qué quieres hacer ahora?" : "No hay un borrador pendiente.";
+            return registrar(ambito, estado, mensaje, new Preparacion(null, respuesta(texto), null), pendiente);
+        }
+        if (estado != null && estado.confirmacion() != null && estado.resumenConfirmacion() != null
+                && normalizar(mensaje).matches("(sigamos|continuemos|retoma la reserva|retoma el carrito)[.!?]*")) {
+            var resumen = chats.respuestaDeConfirmacion(id, estado.resumenConfirmacion());
+            return registrar(ambito, estado, mensaje, new Preparacion(null, resumen, null), false);
+        }
         if (normalizar(mensaje).matches("(?s).*\\b(confirmo|confirma|confirmar)\\b.*")
                 && !normalizar(mensaje).startsWith("confirmar cancelar pedido")) {
             return registrar(ambito, estado, mensaje, new Preparacion(null,
@@ -109,9 +178,35 @@ public class RouterConversacional {
                             : "No hay una confirmación pendiente. Dime qué quieres hacer."), null), false);
         }
         if (ambito.restaurante() != null && (ambito.rol().equals("DUENO") || ambito.rol().equals("ADMINISTRADOR"))) {
+            var aviso = avisos.consultar(normalizar(mensaje), ambito.restaurante());
+            if (aviso != null) {
+                if (aviso.tipo() != null && anterior != null && anterior.tipo() != Tipo.AVISO_OPERATIVO) {
+                    return otraAccion(ambito, estado, mensaje);
+                }
+                var borrador = aviso.tipo() == null ? null : new Borrador(Tipo.AVISO_OPERATIVO, ambito.restaurante(),
+                        null, aviso.tipo().name(), null, null, aviso.minutos(), null, null, List.of());
+                return registrar(ambito, estado, mensaje, new Preparacion(borrador, aviso.respuesta(),
+                        borrador == null ? null : UUID.randomUUID()), borrador != null, ambito.restaurante());
+            }
+            var bloqueo = bloqueos.consultar(normalizar(mensaje), ambito.restaurante());
+            if (bloqueo != null) {
+                if (bloqueo.cambio() != null && anterior != null && anterior.tipo() != Tipo.BLOQUEO_HORARIO) {
+                    return otraAccion(ambito, estado, mensaje);
+                }
+                var cambio = bloqueo.cambio();
+                var borrador = cambio == null ? null : new Borrador(Tipo.BLOQUEO_HORARIO, ambito.restaurante(),
+                        null, null, null, null, null, null, null, bloqueo.resumen(),
+                        null, null, null, null, null, cambio);
+                return registrar(ambito, estado, mensaje, new Preparacion(borrador, bloqueo.respuesta(),
+                        borrador == null ? null : UUID.randomUUID()), borrador != null, ambito.restaurante());
+            }
+            var comparacion = comparaciones.consultar(normalizar(mensaje), ambito.restaurante(), id);
+            if (comparacion != null) {
+                return registrar(ambito, estado, mensaje, new Preparacion(null, comparacion, null), false, ambito.restaurante());
+            }
             var cierre = resumenTurno.consultar(normalizar(mensaje), ambito.restaurante());
             if (cierre != null) {
-                return registrar(ambito, estado, mensaje, new Preparacion(null, cierre, null), false, ambito.restaurante());
+                return registrar(ambito, estado, mensaje, new Preparacion(null, avisos.conMarcas(ambito.restaurante(), cierre), null), false, ambito.restaurante());
             }
             var registroAnterior = anterior == null ? null : anterior.registroPago();
             var pago = operarPagos.consultar(mensaje, normalizar(mensaje), id, ambito.restaurante(), registroAnterior);
@@ -143,7 +238,7 @@ public class RouterConversacional {
                         ? Tipo.REGISTRAR_LLEGADA : Tipo.COMPLETAR_ATENCION;
                 var borrador = agenda.accion() == null ? null : new Borrador(tipo, ambito.restaurante(),
                         null, null, null, null, null, null, agenda.id(), List.of());
-                return registrar(ambito, estado, mensaje, new Preparacion(borrador, agenda.respuesta(),
+                return registrar(ambito, estado, mensaje, new Preparacion(borrador, avisos.conMarcas(ambito.restaurante(), agenda.respuesta()),
                         borrador == null ? null : UUID.randomUUID()), borrador != null, ambito.restaurante());
             }
             var cambioAnterior = anterior == null ? null : anterior.cambioPedidos();
@@ -155,24 +250,81 @@ public class RouterConversacional {
                 var borrador = turno.cambio() == null ? null : new Borrador(Tipo.ESTADO_PEDIDOS, ambito.restaurante(),
                         null, null, null, null, null, null, null, List.of(), null, turno.cambio());
                 boolean seQuito = cambioAnterior != null && normalizar(mensaje).matches("^(quita|excluye).*");
-                return registrar(ambito, estado, mensaje, new Preparacion(borrador, turno.respuesta(),
+                return registrar(ambito, estado, mensaje, new Preparacion(borrador, avisos.conMarcas(ambito.restaurante(), turno.respuesta()),
                         borrador == null ? null : UUID.randomUUID()), borrador != null || seQuito, ambito.restaurante());
             }
         }
         if (ambito.rol().equals("CLIENTE")) {
             var seleccion = seleccionarRestaurante(mensaje, id);
             if (seleccion != null) {
+                if (seleccion.id() != null && anterior != null && (anterior.tipo() == Tipo.CONSULTA_CARTA
+                        || anterior.tipo() == Tipo.CONSULTA_CARTA_DELIVERY)) {
+                    if (anterior.tipo() == Tipo.CONSULTA_CARTA_DELIVERY) {
+                        var local = restaurantes.consultar(seleccion.id());
+                        if (!local.activo() || !local.aceptaDelivery()) {
+                            var alternativas = ofrecerLocalesConDelivery("Ese restaurante no ofrece delivery. Elige otra opción.");
+                            return registrar(ambito, estado, mensaje, new Preparacion(null, alternativas, null), false);
+                        }
+                    }
+                    var carta = consultarCartaCliente(anterior.plato(), id, seleccion.id());
+                    return registrar(ambito, estado, mensaje, new Preparacion(null, carta, null), true, seleccion.id());
+                }
                 if (seleccion.id() != null && anterior != null && anterior.tipo() == Tipo.RESERVA) {
                     var actual = restaurantes.consultar(seleccion.id());
                     var lectura = new Interpretacion(Tipo.CONTINUAR, actual.nombre(), null, null, null, null, null);
                     var paso = prepararReserva(lectura, anterior, seleccion.id());
                     return registrar(ambito, estado, mensaje, paso, true, seleccion.id());
                 }
+                if (seleccion.id() != null && anterior != null && anterior.carrito() != null
+                        && !seleccion.id().equals(anterior.restauranteId())) {
+                    var carritoConservado = new CarritoConversacional.Borrador(anterior.carrito().locales());
+                    var borrador = new Borrador(Tipo.CARRITO, seleccion.id(), null, null, null, null, null,
+                            null, null, List.of(), null, null, null, null, carritoConservado);
+                    var texto = seleccion.paso().respuesta().mensaje()
+                            + " Cada restaurante conserva su carrito. Revisa el pedido de este local antes de confirmar.";
+                    return registrar(ambito, estado, mensaje, new Preparacion(borrador, respuesta(texto), null),
+                            true, seleccion.id());
+                }
                 return registrar(ambito, estado, mensaje, seleccion.paso(), false, seleccion.id());
             }
             if (restauranteSeleccionado == null && estado != null) restauranteSeleccionado = estado.restauranteId();
         }
         if (ambito.rol().equals("CLIENTE")) {
+            var texto = normalizar(mensaje).replaceFirst("^¿", "").replaceAll("[.?! ]+$", "");
+            if (restauranteSeleccionado == null && (anterior == null && CarritoConversacional.solicitaDelivery(texto)
+                    || anterior != null && anterior.tipo() == Tipo.CONSULTA_CARTA_DELIVERY
+                            && texto.matches("sigamos|continuemos|retoma la carta"))) {
+                var opciones = ofrecerLocalesConDelivery("¿De qué restaurante quieres pedir? Elige uno para abrir su carta.");
+                var borrador = opciones.restaurantes().isEmpty() ? null : new Borrador(Tipo.CONSULTA_CARTA_DELIVERY,
+                        null, null, "carta", null, null, null, null, null, List.of());
+                return registrar(ambito, estado, mensaje, new Preparacion(borrador, opciones, null), borrador != null);
+            }
+            var carritoAnterior = anterior == null ? null : anterior.carrito();
+            var compra = carrito.consultar(texto, mensaje, restauranteSeleccionado, id, carritoAnterior);
+            if (compra != null) {
+                if (compra.borrador() != null && anterior != null && carritoAnterior == null) {
+                    return otraAccion(ambito, estado, mensaje);
+                }
+                if (compra.restauranteAplicado() != null) restauranteSeleccionado = compra.restauranteAplicado();
+                var borrador = compra.borrador() == null ? null : new Borrador(Tipo.CARRITO, restauranteSeleccionado,
+                        null, null, null, null, null, null, null, List.of(), null, null, null, null, compra.borrador());
+                return registrar(ambito, estado, mensaje, new Preparacion(borrador, compra.respuesta(), compra.confirmacion()),
+                        borrador != null, restauranteSeleccionado);
+            }
+            boolean retomarCarta = anterior != null && anterior.tipo() == Tipo.CONSULTA_CARTA
+                    && texto.matches("sigamos|continuemos|retoma la carta");
+            String consultaCarta = retomarCarta ? anterior.plato() : texto;
+            var carta = consultarCartaCliente(consultaCarta, id, restauranteSeleccionado);
+            if (carta != null) {
+                if (retomarCarta && restauranteSeleccionado != null) {
+                    return registrar(ambito, estado, mensaje, new Preparacion(null, carta, null), true, restauranteSeleccionado);
+                }
+                boolean esperaLocal = anterior == null && restauranteSeleccionado == null
+                        && carta.restaurantes() != null && !carta.restaurantes().isEmpty() && CONSULTAR_CARTA.matcher(consultaCarta).matches();
+                var borrador = esperaLocal ? new Borrador(Tipo.CONSULTA_CARTA, null, null, consultaCarta,
+                        null, null, null, null, null, List.of()) : null;
+                return registrar(ambito, estado, mensaje, new Preparacion(borrador, carta, null), esperaLocal, restauranteSeleccionado);
+            }
             var mover = java.util.regex.Pattern.compile("^(?:mover|mueve|reprogramar|reprograma) (?:la |mi )?reserva #?([1-9][0-9]{0,18})[.!?]*$")
                     .matcher(normalizar(mensaje));
             if (mover.matches()) {
@@ -209,7 +361,7 @@ public class RouterConversacional {
             }
         }
         if (ambito.rol().equals("CLIENTE")) {
-            var recomendaciones = recomendarRestaurantes(mensaje);
+            var recomendaciones = recomendarRestaurantes(mensaje, id);
             if (recomendaciones != null) {
                 return registrar(ambito, estado, mensaje, new Preparacion(null, recomendaciones, null), false, restauranteSeleccionado);
             }
@@ -269,6 +421,11 @@ public class RouterConversacional {
     public ChatIAResponseDTO confirmar(ConversacionesAgente.Ambito ambito, UUID id, UUID confirmacion) {
         try {
             return ejecutarConfirmacion(ambito, id, confirmacion);
+        } catch (ReservaService.HorarioNoDisponible error) {
+            return chats.confirmar(ambito, id, confirmacion, texto -> {
+                var borrador = chats.leer(texto, Borrador.class);
+                return alternativas(borrador);
+            }, (texto, respuesta) -> texto);
         } catch (BusinessRuleException | ResourceNotFoundException error) {
             chats.invalidarConfirmacion(ambito, id, confirmacion);
             throw new ResponseStatusException(HttpStatus.CONFLICT, error.getMessage());
@@ -287,7 +444,7 @@ public class RouterConversacional {
                 case RESERVA -> {
                     if (!ambito.rol().equals("CLIENTE")) throw prohibido();
                     var mesa = mesaDisponible(borrador, borrador.hora());
-                    if (mesa == null) throw horarioOcupado(borrador);
+                    if (mesa == null) yield alternativas(borrador);
                     var reserva = reservas.registrarReserva(solicitud(borrador, mesa));
                     yield respuesta("Reserva #" + reserva.id() + " registrada. Estado: "
                             + reserva.estado().name().toLowerCase(Locale.ROOT) + ".");
@@ -301,6 +458,16 @@ public class RouterConversacional {
                     }
                     var actualizado = platos.cambiarDisponibilidad(plato.getId(), borrador.disponible());
                     yield respuesta(actualizado.getNombre() + " ahora figura " + disponibilidad(actualizado.getDisponible()) + ".");
+                }
+                case AVISO_OPERATIVO -> {
+                    if (!java.util.Objects.equals(ambito.restaurante(), borrador.restauranteId())
+                            || !List.of("DUENO", "ADMINISTRADOR").contains(ambito.rol())) throw prohibido();
+                    yield avisos.confirmar(ambito.restaurante(), borrador.plato(), borrador.personas());
+                }
+                case BLOQUEO_HORARIO -> {
+                    if (!java.util.Objects.equals(ambito.restaurante(), borrador.restauranteId())
+                            || !List.of("DUENO", "ADMINISTRADOR").contains(ambito.rol())) throw prohibido();
+                    yield bloqueos.confirmar(ambito.restaurante(), borrador.bloqueo(), borrador.opciones());
                 }
                 case REGISTRAR_PAGO -> {
                     if (!java.util.Objects.equals(ambito.restaurante(), borrador.restauranteId())
@@ -328,7 +495,7 @@ public class RouterConversacional {
                     if (!ambito.rol().equals("CLIENTE")) throw prohibido();
                     var original = reservas.obtenerReservaPorId(borrador.objetivo());
                     var mesa = mesaDisponible(borrador, borrador.hora());
-                    if (mesa == null) throw horarioOcupado(borrador);
+                    if (mesa == null) yield alternativas(borrador);
                     var solicitud = new ReservaRequestDTO(mesa, original.restauranteId(), borrador.fecha(),
                             borrador.hora(), borrador.hora().plusMinutes(duracion(borrador)), borrador.personas(), original.notas());
                     var modificada = reservas.modificarReserva(original.id(), solicitud, borrador.horarioOriginal());
@@ -339,18 +506,38 @@ public class RouterConversacional {
                     if (!ambito.rol().equals("CLIENTE")) throw prohibido();
                     yield seguimientoReservas.cancelar(borrador.objetivo());
                 }
+                case CARRITO -> {
+                    if (!ambito.rol().equals("CLIENTE") || borrador.carrito().preciosConfirmados() == null) throw prohibido();
+                    yield carrito.confirmar(borrador.restauranteId(), borrador.carrito());
+                }
                 case CANCELAR_PEDIDO -> {
                     if (!ambito.rol().equals("CLIENTE")) throw prohibido();
                     yield seguimientoPedidos.cancelar(borrador.objetivo());
                 }
                 default -> throw new IllegalStateException("Tipo de acción sin confirmación.");
             };
+        }, (texto, respuesta) -> {
+            var borrador = chats.leer(texto, Borrador.class);
+            if ((borrador.tipo() == Tipo.RESERVA || borrador.tipo() == Tipo.MOVER_RESERVA)
+                    && respuesta.estado() == Estado.CLARIFICATION_REQUIRED) return texto;
+            if (borrador.tipo() != Tipo.CARRITO) return null;
+            var locales = new java.util.LinkedHashMap<>(borrador.carrito().locales());
+            locales.remove(borrador.restauranteId());
+            locales.values().removeIf(java.util.Map::isEmpty);
+            if (locales.isEmpty()) return null;
+            var restante = new Borrador(Tipo.CARRITO, borrador.restauranteId(), null, null, null, null,
+                    null, null, null, List.of(), null, null, null, null, new CarritoConversacional.Borrador(locales));
+            return chats.escribir(restante);
         });
     }
 
     private Interpretacion interpretar(String mensaje, Borrador anterior, String rol) {
         var modelo = modelos.getIfAvailable();
-        if (modelo == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "El asistente no está disponible.");
+        if (modelo == null) {
+            var reserva = "CLIENTE".equals(rol) ? interpretarReservaBasica(mensaje, anterior) : null;
+            if (reserva != null) return reserva;
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "El asistente no está disponible.");
+        }
         try {
             return ChatClient.create(modelo).prompt().system(INSTRUCCIONES)
                     .user("Fecha en Lima: " + LocalDate.now(LIMA) + ". Rol: " + rol
@@ -362,13 +549,58 @@ public class RouterConversacional {
         }
     }
 
+    private Interpretacion interpretarReservaBasica(String mensaje, Borrador anterior) {
+        var texto = normalizar(mensaje).replaceFirst("^¿", "").replaceAll("[.!? ]+$", "");
+        if (texto.matches("(?:quiero )?(?:reservar(?: una mesa)?|(?:hacer )?(?:una )?reserva)")) {
+            return new Interpretacion(Tipo.RESERVA, null, null, null, null, null, null);
+        }
+        if (anterior == null || anterior.tipo() != Tipo.RESERVA && anterior.tipo() != Tipo.MOVER_RESERVA) return null;
+        var grupo = java.util.regex.Pattern.compile("^(?:mejor )?(?:para )?([1-9][0-9]?|una?|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)(?: personas)?$")
+                .matcher(texto);
+        if (grupo.matches()) {
+            var cantidad = grupo.group(1);
+            int personas = switch (cantidad) {
+                case "un", "una", "uno" -> 1;
+                case "dos" -> 2;
+                case "tres" -> 3;
+                case "cuatro" -> 4;
+                case "cinco" -> 5;
+                case "seis" -> 6;
+                case "siete" -> 7;
+                case "ocho" -> 8;
+                case "nueve" -> 9;
+                case "diez" -> 10;
+                default -> Integer.parseInt(cantidad);
+            };
+            return new Interpretacion(Tipo.CONTINUAR, null, null, null, null, personas, null);
+        }
+        var horario = java.util.regex.Pattern.compile("^(?:(?:para |el )?(hoy|manana|pasado manana|[0-9]{4}-[0-9]{2}-[0-9]{2}))?"
+                + "(?: ?(?:a las )?([0-9]{1,2}:[0-9]{2}))?$").matcher(texto);
+        if (!horario.matches() || texto.isBlank()) return null;
+        try {
+            LocalDate hoy = LocalDate.now(LIMA);
+            var dia = horario.group(1) == null ? null : switch (horario.group(1)) {
+                case "hoy" -> hoy;
+                case "manana" -> hoy.plusDays(1);
+                case "pasado manana" -> hoy.plusDays(2);
+                default -> LocalDate.parse(horario.group(1));
+            };
+            var valorHora = horario.group(2);
+            var hora = valorHora == null ? null : LocalTime.parse(valorHora.length() == 4 ? "0" + valorHora : valorHora);
+            return new Interpretacion(Tipo.CONTINUAR, null, null, dia, hora, null, null);
+        } catch (java.time.DateTimeException error) {
+            return new Interpretacion(Tipo.CONTINUAR, null, null, null, null, null, null);
+        }
+    }
+
     private Preparacion prepararReserva(Interpretacion datos, Borrador anterior, Long seleccionado) {
-        String nombre = combinar(datos.restaurante(), anterior, Borrador::restaurante);
-        Long id = datos.restaurante() == null
-                ? combinar(null, anterior, Borrador::restauranteId) : null;
-        if (id == null && nombre == null) id = seleccionado;
+        String solicitado = datos.restaurante() == null || datos.restaurante().isBlank() ? null : datos.restaurante();
+        String nombre = combinar(solicitado, anterior, Borrador::restaurante);
+        Long id = solicitado == null ? combinar(null, anterior, Borrador::restauranteId) : null;
+        if (id == null && (nombre == null || nombre.isBlank())) id = seleccionado;
         var fecha = combinar(datos.fecha(), anterior, Borrador::fecha);
-        var hora = combinar(datos.hora(), anterior, Borrador::hora);
+        var hora = datos.franja() == null ? combinar(datos.hora(), anterior, Borrador::hora) : datos.hora();
+        var franja = datos.hora() == null ? combinar(datos.franja(), anterior, Borrador::franja) : datos.franja();
         var personas = combinar(datos.personas(), anterior, Borrador::personas);
         if (personas != null && personas < 1) personas = null;
         var locales = restaurantes.listar().stream().filter(local -> local.activo() && local.tieneAtencionFisica()).toList();
@@ -376,7 +608,7 @@ public class RouterConversacional {
         var local = opciones.size() == 1 ? opciones.getFirst() : null;
         var borrador = new Borrador(Tipo.RESERVA, local == null ? null : local.id(),
                 local == null ? nombre : local.nombre(), null, fecha, hora, personas, null, null,
-                opciones.stream().limit(5).map(RestauranteResponseDTO::nombre).toList());
+                opciones.stream().limit(5).map(RestauranteResponseDTO::nombre).toList()).conFranja(franja);
         if (local == null) {
             var candidatos = opciones.isEmpty() ? locales : opciones;
             var opcionesChat = candidatos.stream().limit(5)
@@ -392,7 +624,7 @@ public class RouterConversacional {
         var mesa = hora == null ? null : mesaDisponible(borrador, hora);
         if (mesa == null) return new Preparacion(borrador, alternativas(borrador), null);
         return listo(new Borrador(Tipo.RESERVA, local.id(), local.nombre(), null, fecha, hora, personas,
-                null, mesa, List.of()), "Reserva en " + local.nombre() + " el " + fecha + " de " + hora + " a "
+                null, mesa, List.of()).conFranja(franja), "Reserva en " + local.nombre() + " el " + fecha + " de " + hora + " a "
                 + hora.plusMinutes(DURACION_RESERVA_MINUTOS) + " para " + personas + " personas.");
     }
 
@@ -416,10 +648,11 @@ public class RouterConversacional {
         if (anterior == null) return new Preparacion(null, pregunta("Indícame el número de la reserva que quieres mover."), null);
         var original = reservas.obtenerReservaPorId(anterior.objetivo());
         var fecha = combinar(datos.fecha(), anterior, Borrador::fecha);
-        var hora = combinar(datos.hora(), anterior, Borrador::hora);
+        var hora = datos.franja() == null ? combinar(datos.hora(), anterior, Borrador::hora) : datos.hora();
+        var franja = datos.hora() == null ? combinar(datos.franja(), anterior, Borrador::franja) : datos.franja();
         int personas = datos.personas() != null && datos.personas() > 0 ? datos.personas() : anterior.personas();
         var borrador = new Borrador(Tipo.MOVER_RESERVA, anterior.restauranteId(), anterior.restaurante(),
-                null, fecha, hora, personas, null, anterior.objetivo(), List.of(), anterior.horarioOriginal());
+                null, fecha, hora, personas, null, anterior.objetivo(), List.of(), anterior.horarioOriginal()).conFranja(franja);
         if (fecha == null || fecha.isBefore(LocalDate.now(LIMA))) return pendiente(borrador, "¿A qué día quieres moverla?");
         if (hora == null || mesaDisponible(borrador, hora) == null) return new Preparacion(borrador, alternativas(borrador), null);
         return listo(borrador, "Mover reserva #" + original.id() + " en " + original.restauranteNombre()
@@ -463,6 +696,23 @@ public class RouterConversacional {
             return new Interpretacion(Tipo.CONTINUAR, null, null, null, null, null, null);
         }
         if (anterior.tipo() != Tipo.RESERVA && anterior.tipo() != Tipo.MOVER_RESERVA) return null;
+        var flexible = java.util.regex.Pattern.compile("^(?:(?:el )?(hoy|manana|pasado manana|[0-9]{4}-[0-9]{2}-[0-9]{2}) )?"
+                + "(?:por |en )la (manana|tarde|noche)[.!?]*$").matcher(texto);
+        if (flexible.matches()) {
+            try {
+                var hoy = LocalDate.now(LIMA);
+                var fecha = flexible.group(1) == null ? null : switch (flexible.group(1)) {
+                    case "hoy" -> hoy;
+                    case "manana" -> hoy.plusDays(1);
+                    case "pasado manana" -> hoy.plusDays(2);
+                    default -> LocalDate.parse(flexible.group(1));
+                };
+                var franja = FranjaReserva.valueOf(flexible.group(2).toUpperCase(Locale.ROOT));
+                return new Interpretacion(Tipo.CONTINUAR, null, null, fecha, null, null, null, franja);
+            } catch (java.time.DateTimeException error) {
+                return null;
+            }
+        }
         if (conversacion != null && texto.matches("(a )?la misma hora[.!?]*")) {
             var opciones = chats.ultimosHorarios(conversacion);
             if (opciones.size() == 1) {
@@ -497,21 +747,22 @@ public class RouterConversacional {
         }
     }
 
-    private ResponseStatusException horarioOcupado(Borrador borrador) {
-        return new ResponseStatusException(HttpStatus.CONFLICT, alternativaHorario(borrador));
-    }
-
-    private String alternativaHorario(Borrador borrador) {
-        return alternativas(borrador).mensaje();
-    }
-
     private ChatIAResponseDTO alternativas(Borrador borrador) {
         var fecha = borrador.fecha();
         var horas = horariosDelDia(borrador, fecha);
         String texto;
         if (!horas.isEmpty()) {
-            texto = (borrador.hora() == null ? "Para el " : "Esa hora no está disponible. Para el ")
-                    + fecha + " tengo " + rangos(horas) + ". ¿Qué hora prefieres?";
+            var franja = borrador.franja();
+            var preferidas = franja == null ? List.<LocalTime>of() : horas.stream().filter(franja::incluye).toList();
+            if (!preferidas.isEmpty()) {
+                horas = preferidas;
+                texto = "Para el " + fecha + " por " + franja.etiqueta + " tengo " + rangos(horas) + ". ¿Qué hora prefieres?";
+            } else if (franja != null) {
+                texto = "El " + fecha + " no tiene cupo por " + franja.etiqueta + ". Tengo " + rangos(horas) + " en otros tramos. ¿Qué hora prefieres?";
+            } else {
+                texto = (borrador.hora() == null ? "Para el " : "Esa hora no está disponible. Para el ")
+                        + fecha + " tengo " + rangos(horas) + ". ¿Qué hora prefieres?";
+            }
         } else {
             var siguiente = fecha.plusDays(1);
             var horaPreferida = borrador.hora();
@@ -519,6 +770,10 @@ public class RouterConversacional {
                 horas = List.of(horaPreferida);
             } else {
                 horas = horariosDelDia(borrador, siguiente);
+                if (borrador.franja() != null) {
+                    var preferidas = horas.stream().filter(borrador.franja()::incluye).toList();
+                    if (!preferidas.isEmpty()) horas = preferidas;
+                }
             }
             texto = "El " + fecha + " ya no tiene horarios disponibles para tu grupo.";
             if (!horas.isEmpty()) texto += " El " + siguiente + " tengo " + rangos(horas) + ".";
@@ -562,7 +817,46 @@ public class RouterConversacional {
 
     private Turno otraAccion(ConversacionesAgente.Ambito ambito, ConversacionesAgente.Estado estado, String mensaje) {
         return registrar(ambito, estado, mensaje, new Preparacion(null,
-                pregunta("Hay una acción en preparación. Puedes continuarla o pedirme descartar el borrador."), null), false);
+                pregunta("Hay una acción en preparación. Di «sigamos» para retomarla o «descarta el borrador» para empezar otra."), null), false);
+    }
+
+    private ChatIAResponseDTO ofrecerLocalesConDelivery(String mensaje) {
+        var opciones = restaurantes.listar().stream().filter(local -> local.activo() && local.aceptaDelivery())
+                .limit(5).map(local -> new ChatIAResponseDTO.OpcionRestaurante(local.id(), local.nombre())).toList();
+        var texto = opciones.isEmpty() ? "No encontré restaurantes que ofrezcan delivery." : mensaje + " "
+                + String.join(", ", opciones.stream().map(ChatIAResponseDTO.OpcionRestaurante::nombre).toList()) + ".";
+        return new ChatIAResponseDTO(Estado.CLARIFICATION_REQUIRED, texto, null, null, opciones);
+    }
+
+    private static final java.util.regex.Pattern CONSULTAR_CARTA = java.util.regex.Pattern.compile(
+            "^(?:muestra |muestrame |ver |quiero ver )?(?:la )?(?:carta|menu)(?: de (.+))?$");
+
+    private ChatIAResponseDTO consultarCartaCliente(String texto, UUID chat, Long restaurante) {
+        var ordinal = java.util.regex.Pattern.compile("^(?:y )?(?:el )?(primero|segundo|tercero) (?:que lleva|que contiene|ingredientes|alergenos)$")
+                .matcher(texto);
+        var porId = java.util.regex.Pattern.compile("^ver plato #?([1-9][0-9]{0,18})$").matcher(texto);
+        var carta = CONSULTAR_CARTA.matcher(texto);
+        boolean lista = carta.matches();
+        boolean detalle = porId.matches();
+        boolean referencia = ordinal.matches();
+        if (!lista && !detalle && !referencia) return null;
+        if (restaurante == null) return cliente.consultaListado("Quiero elegir un restaurante");
+        var herramientas = new HerramientasCliente(restaurantes, platos, restaurante, null);
+        if (lista) return herramientas.carta(carta.group(1));
+        Long platoId;
+        if (detalle) {
+            try { platoId = Long.valueOf(porId.group(1)); }
+            catch (NumberFormatException error) { return pregunta("No encontré ese plato."); }
+        } else {
+            if (chat == null) return pregunta("Indícame el nombre del plato.");
+            var opciones = chats.ultimosPlatos(chat);
+            int indice = switch (ordinal.group(1)) { case "segundo" -> 1; case "tercero" -> 2; default -> 0; };
+            if (indice >= opciones.size()) return pregunta("Indícame el nombre del plato.");
+            platoId = opciones.get(indice).id();
+        }
+        return platos.listarPorRestaurante(restaurante).stream().filter(plato -> plato.getId().equals(platoId))
+                .findFirst().map(plato -> herramientas.carta(plato.getNombre()))
+                .orElseGet(() -> pregunta("El plato ya no está en la carta del restaurante."));
     }
 
     private ChatIAResponseDTO consultaCliente(String mensaje, Long usuario, Long restaurante) {
@@ -614,10 +908,12 @@ public class RouterConversacional {
                 .replaceFirst("^(el |un )", "");
         var locales = restaurantes.listar().stream().filter(RestauranteResponseDTO::activo).toList();
         var criterio = nombre.replaceAll("\\s+", "");
+        var exactas = locales.stream().filter(local -> normalizar(local.nombre()).replaceAll("\\s+", "")
+                .equals(criterio)).toList();
         var coincidencias = nombre.matches("que quieras|el que quieras|cualquiera|uno")
                 ? locales.stream().limit(1).toList()
-                : locales.stream().filter(local -> normalizar(local.nombre()).replaceAll("\\s+", "")
-                        .contains(criterio)).toList();
+                : !exactas.isEmpty() ? exactas : locales.stream()
+                        .filter(local -> normalizar(local.nombre()).replaceAll("\\s+", "").contains(criterio)).toList();
         if (coincidencias.size() != 1) {
             var aclaracion = coincidencias.isEmpty() ? "No encontré ese restaurante. Indícame su nombre."
                     : "Encontré varios restaurantes: " + String.join(", ", coincidencias.stream()
@@ -632,33 +928,70 @@ public class RouterConversacional {
                 + ". Puedes preguntarme por su carta u horario."), null), local.id());
     }
 
-    private ChatIAResponseDTO recomendarRestaurantes(String mensaje) {
-        String texto = normalizar(mensaje);
-        if (!texto.matches("(?s).*\\b(quiero|antoja|busco|recomienda|donde|quisiera)\\b.*")
-                || texto.matches("(?s).*\\b(carta|precio|ingredientes|alergia|reservar)\\b.*")) return null;
+    private ChatIAResponseDTO recomendarRestaurantes(String mensaje, UUID chat) {
+        String texto = normalizar(mensaje).replaceFirst("^¿", "").replaceAll("[.!? ]+$", "");
+        boolean mas = texto.matches("(?:muestrame|muestra|dame|ver) mas(?: (?:opciones|restaurantes))?|hay mas(?: opciones)?");
+        if (texto.matches("(?:quiero |quisiera )?(?:buscar|busca|busco|encontrar|encuentra|recomiendame|recomienda) "
+                + "(?:(?:un|algun) )?restaurante")) {
+            return pregunta("¿Qué tipo de comida se te antoja o qué restaurante tienes en mente? "
+                    + "Puedes decir «chifa», «busca el restaurante Ágora» o «ver todos los restaurantes».");
+        }
+        boolean respuestaBreve = texto.matches("chifa|chifita|chaufa|comida china|pizzas?|ceviches?|pollo a la brasa|hamburguesas?|burgers?");
+        var porNombre = java.util.regex.Pattern.compile(
+                "^(?:(?:quiero )?buscar|busca|busco|encuentra) (?:el |un )?restaurante (?:llamado )?(.+)$").matcher(texto);
+        var porPlato = java.util.regex.Pattern.compile(
+                "^(?:(?:quiero )?buscar|busca|busco|encuentra) restaurantes (?:con|que tengan|que sirvan) (.+)$").matcher(texto);
+        boolean nombreExplicito = porNombre.matches();
+        boolean platoExplicito = porPlato.matches();
+        if (!mas && !nombreExplicito && !platoExplicito && !respuestaBreve
+                && (!texto.matches("(?s).*\\b(quiero|antoja|busco|recomienda|donde|quisiera)\\b.*")
+                || texto.matches("(?s).*\\b(carta|precio|ingredientes|alergia|reservar)\\b.*"))) return null;
 
+        var previa = mas && chat != null ? chats.ultimaRecomendacion(chat) : List.<ChatIAResponseDTO.OpcionRestaurante>of();
+        if (mas && previa.isEmpty()) return pregunta("¿Qué tipo de comida te provoca? Así puedo buscar restaurantes y mostrarte opciones.");
+        if (mas && !previa.getLast().hayMas()) return respuesta("Ya te mostré todos los resultados de esa búsqueda. ¿Quieres probar con otra comida o ver todos los restaurantes?");
         var antojo = List.of(
                 new Antojo("chifa", "chifa|chifita|chaufa|comida china", "chifa|chaufa|comida china|tallarin saltado"),
                 new Antojo("pizza", "pizzas?|pizzeria", "pizzas?|pizzeria"),
                 new Antojo("ceviche", "ceviches?|cevicheria", "ceviches?|cevicheria"),
                 new Antojo("pollo a la brasa", "pollo a la brasa|polleria", "pollo a la brasa|polleria"),
                 new Antojo("hamburguesas", "hamburguesas?|burger", "hamburguesas?|burgers?"))
-                .stream().filter(tipo -> coincide(texto, tipo.consulta())).findFirst().orElse(null);
-        if (antojo == null) return null;
-        var locales = restaurantes.listar().stream().filter(RestauranteResponseDTO::activo).toList();
-        var opciones = locales.stream().filter(local -> coincide(local.nombre(), antojo.catalogo())
-                || platos.listarPorRestaurante(local.id()).stream().anyMatch(plato ->
-                        Boolean.TRUE.equals(plato.getDisponible()) && (coincide(plato.getNombre(), antojo.catalogo())
-                                || coincide(plato.getCategoriaNombre(), antojo.catalogo()))))
-                .limit(5).map(local -> new ChatIAResponseDTO.OpcionRestaurante(local.id(), local.nombre())).toList();
+                .stream().filter(tipo -> mas ? tipo.nombre().equals(previa.getFirst().criterio()) : coincide(texto, tipo.consulta()))
+                .findFirst().orElse(null);
+        String criterio = mas ? previa.getFirst().criterio()
+                : nombreExplicito ? "nombre:" + porNombre.group(1)
+                : platoExplicito ? "plato:" + porPlato.group(1) : antojo == null ? null : antojo.nombre();
+        if (criterio == null) return null;
+        boolean porNombreLibre = criterio.startsWith("nombre:");
+        boolean porPlatoLibre = criterio.startsWith("plato:");
+        String valor = porNombreLibre || porPlatoLibre ? criterio.substring(criterio.indexOf(':') + 1)
+                : antojo.nombre();
+        String patron = porPlatoLibre ? java.util.regex.Pattern.quote(valor) : antojo == null ? null : antojo.catalogo();
+        long despuesDe = mas ? previa.getLast().id() : 0;
+        var encontrados = restaurantes.listar().stream().filter(RestauranteResponseDTO::activo)
+                .filter(local -> local.id() > despuesDe).sorted(java.util.Comparator.comparing(RestauranteResponseDTO::id))
+                .map(local -> {
+                    boolean coincideNombre = porNombreLibre ? normalizar(local.nombre()).contains(valor)
+                            : !porPlatoLibre && coincide(local.nombre(), patron);
+                    String motivo = coincideNombre ? "El nombre del local coincide con tu búsqueda."
+                            : porNombreLibre ? null : platos.listarPorRestaurante(local.id()).stream()
+                                    .filter(plato -> Boolean.TRUE.equals(plato.getDisponible()) && (coincide(plato.getNombre(), patron)
+                                            || coincide(plato.getCategoriaNombre(), patron)))
+                                    .findFirst().map(plato -> "En la carta tienen " + plato.getNombre() + ".").orElse(null);
+                    return new ChatIAResponseDTO.OpcionRestaurante(local.id(), local.nombre(), motivo, criterio, false);
+                }).filter(local -> local.motivo() != null).limit(6).toList();
+        var opciones = encontrados.stream().limit(5).map(local -> new ChatIAResponseDTO.OpcionRestaurante(
+                local.id(), local.nombre(), local.motivo(), local.criterio(), encontrados.size() > 5)).toList();
         if (opciones.isEmpty()) {
             return new ChatIAResponseDTO(Estado.NO_DATA,
-                    "No encontré opciones de " + antojo.nombre() + " en los restaurantes y cartas registrados. ¿Quieres ver otras opciones?");
+                    "No encontré " + (mas ? "más " : "") + "coincidencias para «" + valor + "»"
+                            + ". ¿Quieres probar con otra comida o ver todos los restaurantes?");
         }
         var nombres = java.util.stream.IntStream.range(0, opciones.size())
                 .mapToObj(indice -> (indice + 1) + ". " + opciones.get(indice).nombre()).toList();
-        return new ChatIAResponseDTO(Estado.ANSWER, "Encontré opciones para ese antojo: "
-                + String.join("; ", nombres) + ". ¿Cuál te provoca? Puedes decirme el nombre o el número.", null, null, opciones);
+        return new ChatIAResponseDTO(Estado.ANSWER, (mas ? "Encontré más opciones de " : "Encontré opciones de ")
+                + valor + ": " + String.join("; ", nombres) + ". ¿Cuál te provoca? Puedes decirme el nombre o el número.",
+                null, null, opciones);
     }
 
     private record Antojo(String nombre, String consulta, String catalogo) {}
