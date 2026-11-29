@@ -24,6 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -86,6 +87,13 @@ public class ReservaService {
     @Transactional(readOnly = true)
     public List<MesaDisponibilidadDTO> consultarDisponibilidad(
             Long restauranteId, LocalDate fecha, LocalTime horaInicio, LocalTime horaFin, Integer comensales) {
+        return consultarDisponibilidad(restauranteId, fecha, horaInicio, horaFin, comensales, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MesaDisponibilidadDTO> consultarDisponibilidad(
+            Long restauranteId, LocalDate fecha, LocalTime horaInicio, LocalTime horaFin,
+            Integer comensales, Long excluirReserva) {
         expiracion.expirarVencidas();
 
         if (comensales == null || comensales < 1) {
@@ -104,8 +112,12 @@ public class ReservaService {
                 EstadoReserva.CONFIRMADA
         );
 
-        List<Long> mesasOcupadasIds = reservaRepository.findMesaIdsConReservasSolapadas(
-                restauranteId, fecha, horaInicio, horaFin, estadosBloqueantes);
+        List<Long> mesasOcupadasIds = excluirReserva == null
+                ? reservaRepository.findMesaIdsConReservasSolapadas(restauranteId, fecha, horaInicio, horaFin, estadosBloqueantes)
+                : reservaRepository.findByRestauranteIdAndFechaOrderByHoraInicioAsc(restauranteId, fecha).stream()
+                        .filter(reserva -> !excluirReserva.equals(reserva.getId()) && estadosBloqueantes.contains(reserva.getEstado()))
+                        .filter(reserva -> reserva.getHoraInicio().isBefore(horaFin) && reserva.getHoraFin().isAfter(horaInicio))
+                        .map(reserva -> reserva.getMesa().getId()).toList();
 
         Set<Long> mesasOcupadasSet = new HashSet<>(mesasOcupadasIds);
 
@@ -120,6 +132,53 @@ public class ReservaService {
                         !mesasOcupadasSet.contains(mesa.getId())
                 ))
                 .collect(Collectors.toList());
+    }
+
+    /** Horas de inicio disponibles para una reserva de duración fija, en pasos de media hora. */
+    @Transactional(readOnly = true)
+    public List<LocalTime> consultarHorariosDisponibles(Long restauranteId, LocalDate fecha,
+                                                        int comensales, long duracionMinutos) {
+        return consultarHorariosDisponibles(restauranteId, fecha, comensales, duracionMinutos, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<LocalTime> consultarHorariosDisponibles(Long restauranteId, LocalDate fecha,
+                                                        int comensales, long duracionMinutos, Long excluirReserva) {
+        var ahora = LocalDateTime.now(clock);
+        if (fecha.isBefore(ahora.toLocalDate())) return List.of();
+        var local = restauranteRepository.findById(restauranteId).orElseThrow(
+                () -> new ResourceNotFoundException("Restaurante no encontrado."));
+        if (Boolean.FALSE.equals(local.getActivo()) || Boolean.FALSE.equals(local.getTieneAtencionFisica())) {
+            return List.of();
+        }
+        boolean tieneHorario = local.getHoraApertura() != null && local.getHoraCierre() != null;
+        var apertura = tieneHorario ? local.getHoraApertura() : LocalTime.MIN;
+        var cierre = tieneHorario ? local.getHoraCierre() : LocalTime.of(23, 59);
+        long desde = apertura.toSecondOfDay();
+        if (fecha.equals(ahora.toLocalDate())) desde = Math.max(desde, ahora.toLocalTime().toSecondOfDay() + 1);
+        long primerMinuto = desde <= apertura.toSecondOfDay() ? apertura.toSecondOfDay() / 60
+                : (desde + 1799) / 1800 * 30;
+        long ultimoMinuto = cierre.toSecondOfDay() / 60 - duracionMinutos;
+        if (primerMinuto > ultimoMinuto) return List.of();
+
+        expiracion.expirarVencidas();
+        var mesas = mesaRepository.findByRestauranteIdAndActivoTrue(restauranteId).stream()
+                .filter(mesa -> mesa.getCapacidad() >= comensales).map(Mesa::getId).toList();
+        if (mesas.isEmpty()) return List.of();
+        var reservasPorMesa = reservaRepository.findByRestauranteIdAndFechaOrderByHoraInicioAsc(restauranteId, fecha)
+                .stream().filter(reserva -> !reserva.getId().equals(excluirReserva)
+                        && (reserva.getEstado() == EstadoReserva.PENDIENTE || reserva.getEstado() == EstadoReserva.CONFIRMADA))
+                .collect(Collectors.groupingBy(reserva -> reserva.getMesa().getId()));
+        var horas = new ArrayList<LocalTime>();
+        for (long minuto = primerMinuto; minuto <= ultimoMinuto; minuto += 30) {
+            var inicio = LocalTime.ofSecondOfDay(minuto * 60);
+            var fin = inicio.plusMinutes(duracionMinutos);
+            if (mesas.stream().anyMatch(mesa -> reservasPorMesa.getOrDefault(mesa, List.of()).stream()
+                    .noneMatch(reserva -> reserva.getHoraInicio().isBefore(fin) && reserva.getHoraFin().isAfter(inicio)))) {
+                horas.add(inicio);
+            }
+        }
+        return List.copyOf(horas);
     }
 
     /**
@@ -188,12 +247,24 @@ public class ReservaService {
      * Valida permisos: el cliente solo modifica sus reservas; admin/dueno solo las de su restaurante.
      * Valida que no esté cancelada ni completada y que la mesa esté libre (excluyendo la reserva actual).
      */
+    public record HorarioReserva(LocalDate fecha, LocalTime inicio, LocalTime fin, int personas, EstadoReserva estado) {
+        public static HorarioReserva de(ReservaResponseDTO reserva) {
+            return new HorarioReserva(reserva.fecha(), reserva.horaInicio(), reserva.horaFin(),
+                    reserva.numeroComensales(), reserva.estado());
+        }
+    }
+
     @Transactional
     public ReservaResponseDTO modificarReserva(Long id, ReservaRequestDTO request) {
+        return modificarReserva(id, request, null);
+    }
+
+    @Transactional
+    public ReservaResponseDTO modificarReserva(Long id, ReservaRequestDTO request, HorarioReserva horarioEsperado) {
         expiracion.expirarVencidas();
         Usuario usuario = currentUser.get();
 
-        Reserva reserva = reservaRepository.findById(id)
+        Reserva reserva = reservaRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Reserva con ID " + id + " no encontrada"));
 
         // Validar que la reserva no esté en estado definitivo (CANCELADA o COMPLETADA)
@@ -212,6 +283,12 @@ public class ReservaService {
             if (usuario.getRestaurante() == null || !reserva.getRestaurante().getId().equals(usuario.getRestaurante().getId())) {
                 throw new BusinessRuleException("No tiene permisos para modificar reservas de otro restaurante.");
             }
+        }
+
+        if (horarioEsperado != null && !horarioEsperado.equals(new HorarioReserva(
+                reserva.getFecha(), reserva.getHoraInicio(), reserva.getHoraFin(),
+                reserva.getNumeroComensales(), reserva.getEstado()))) {
+            throw new BusinessRuleException("La reserva cambió desde que se preparó el resumen. Revisa su estado actual.");
         }
 
         if (reserva.getLlegadaRegistradaEn() != null) {
@@ -280,9 +357,39 @@ public class ReservaService {
         Usuario usuario = currentUser.get();
         if (motivo != null && motivo.length() > 300) throw new BusinessRuleException("El motivo no puede superar 300 caracteres.");
 
-        Reserva reserva = reservaRepository.findById(id)
+        Reserva reserva = reservaRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Reserva con ID " + id + " no encontrada"));
 
+        validarCancelacion(reserva, usuario);
+
+        reserva.setEstado(EstadoReserva.CANCELADA);
+
+        if (motivo != null && !motivo.trim().isEmpty()) {
+            String notasActuales = (reserva.getNotas() != null && !reserva.getNotas().isBlank())
+                    ? reserva.getNotas() + " | "
+                    : "";
+            String notas = notasActuales + "Motivo cancelación: " + motivo.trim();
+            if (notas.length() > 500) throw new BusinessRuleException("Las notas y el motivo no pueden superar 500 caracteres.");
+            reserva.setNotas(notas);
+        }
+
+        Reserva reservaCancelada = reservaRepository.save(reserva);
+        return reservaMapper.toResponse(reservaCancelada);
+    }
+
+    @Transactional(readOnly = true)
+    public ReservaResponseDTO prepararCancelacionReserva(Long id) {
+        var usuario = currentUser.get();
+        var reserva = reservaRepository.findById(id).orElseThrow(
+                () -> new ResourceNotFoundException("Reserva no encontrada."));
+        if (usuario.getRol() == Rol.CLIENTE && !reserva.getUsuario().getId().equals(usuario.getId())) {
+            throw new ResourceNotFoundException("Reserva no encontrada.");
+        }
+        validarCancelacion(reserva, usuario);
+        return reservaMapper.toResponse(reserva);
+    }
+
+    private void validarCancelacion(Reserva reserva, Usuario usuario) {
         // Validar que no esté ya cancelada
         if (reserva.getEstado() == EstadoReserva.CANCELADA) {
             throw new BusinessRuleException("La reserva ya se encuentra cancelada.");
@@ -312,19 +419,6 @@ public class ReservaService {
             }
         }
 
-        reserva.setEstado(EstadoReserva.CANCELADA);
-
-        if (motivo != null && !motivo.trim().isEmpty()) {
-            String notasActuales = (reserva.getNotas() != null && !reserva.getNotas().isBlank())
-                    ? reserva.getNotas() + " | "
-                    : "";
-            String notas = notasActuales + "Motivo cancelación: " + motivo.trim();
-            if (notas.length() > 500) throw new BusinessRuleException("Las notas y el motivo no pueden superar 500 caracteres.");
-            reserva.setNotas(notas);
-        }
-
-        Reserva reservaCancelada = reservaRepository.save(reserva);
-        return reservaMapper.toResponse(reservaCancelada);
     }
 
     /** US17: Solo el restaurante propietario puede decidir sobre una solicitud pendiente. */

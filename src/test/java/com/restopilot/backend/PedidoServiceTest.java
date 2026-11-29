@@ -75,6 +75,45 @@ class PedidoServiceTest {
     }
 
     @Test
+    void loteDeEstadosActualizaSoloLasTransicionesValidasDelRestaurante() {
+        var local = new Restaurante();
+        local.setId(1L);
+        var otroLocal = new Restaurante();
+        otroLocal.setId(2L);
+        var cliente = new Usuario();
+        cliente.setId(7L);
+        var elegible = new Pedido();
+        elegible.setId(48L);
+        elegible.setRestaurante(local);
+        elegible.setCliente(cliente);
+        elegible.setEstado(EstadoPedido.EN_PREPARACION);
+        var entregado = new Pedido();
+        entregado.setId(52L);
+        entregado.setRestaurante(local);
+        entregado.setEstado(EstadoPedido.ENTREGADO);
+        var ajeno = new Pedido();
+        ajeno.setId(53L);
+        ajeno.setRestaurante(otroLocal);
+        ajeno.setEstado(EstadoPedido.EN_PREPARACION);
+
+        when(pedidoRepository.findByIdForUpdate(48L)).thenReturn(Optional.of(elegible));
+        when(pedidoRepository.findByIdForUpdate(52L)).thenReturn(Optional.of(entregado));
+        when(pedidoRepository.findByIdForUpdate(53L)).thenReturn(Optional.of(ajeno));
+        when(pedidoRepository.saveAndFlush(elegible)).thenReturn(elegible);
+
+        var resultado = pedidoService.actualizarEstadosAsistente(1L, List.of(53L, 48L, 52L, 48L), EstadoPedido.LISTO);
+
+        verify(acceso).exigirGestion(1L);
+        verify(pedidoRepository).saveAndFlush(elegible);
+        verify(pedidoRepository, never()).saveAndFlush(entregado);
+        verify(pedidoRepository, never()).saveAndFlush(ajeno);
+        assertEquals("Actualizado.", resultado.get(0).resultado());
+        assertTrue(resultado.get(1).resultado().contains("ENTREGADO"));
+        assertNull(resultado.get(2).pedido());
+        assertEquals(EstadoPedido.LISTO, elegible.getEstado());
+    }
+
+    @Test
     @DisplayName("Debe lanzar excepción si el restaurante está inactivo")
     void crearPedido_RestauranteInactivo_LanzaExcepcion() {
         // 1. Preparamos el mock de CurrentUser

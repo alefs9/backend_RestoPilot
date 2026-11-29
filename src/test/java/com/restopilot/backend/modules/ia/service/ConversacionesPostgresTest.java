@@ -24,14 +24,15 @@ class ConversacionesPostgresTest {
         var jdbc = new JdbcTemplate(dataSource);
         var tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         var chats = new ConversacionesAgente(jdbc, new ObjectMapper().findAndRegisterModules());
-        var ambito = new ConversacionesAgente.Ambito(874321L, "DUENO", 8765L);
-        var otraCuenta = new ConversacionesAgente.Ambito(874322L, "DUENO", 8765L);
+        var ambito = new ConversacionesAgente.Ambito(874321L, "CLIENTE", null);
+        var otraCuenta = new ConversacionesAgente.Ambito(874322L, "CLIENTE", null);
         var token = UUID.randomUUID();
         var resumen = new ChatIAResponseDTO(ChatIAResponseDTO.Estado.ANSWER, "Pausar el plato.");
-        var id = tx.execute(status -> chats.guardar(ambito, null, "Se agotó el plato", resumen, "borrador", token, true));
+        var id = tx.execute(status -> chats.guardar(ambito, null, "Se agotó el plato", resumen, "borrador", token, true, 8765L));
         try {
             assertTrue(chats.disponible());
             assertEquals(token, chats.abrir(ambito, id).confirmacion());
+            assertEquals(8765L, chats.abrir(ambito, id).restauranteId());
             assertEquals("Pausar el plato.", chats.abrir(ambito, id).resumenConfirmacion());
             assertTrue(chats.listar(ambito).stream().anyMatch(chat -> chat.id().equals(id)));
             assertFalse(chats.listar(otraCuenta).stream().anyMatch(chat -> chat.id().equals(id)));

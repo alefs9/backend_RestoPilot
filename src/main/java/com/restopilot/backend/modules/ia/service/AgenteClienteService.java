@@ -172,7 +172,9 @@ public class AgenteClienteService {
     ChatIAResponseDTO consultaListado(String mensaje) {
         String consulta = Normalizer.normalize(mensaje, Normalizer.Form.NFD)
                 .replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT).strip();
-        if (consulta.matches("(?s).*(que|cuales) restaurantes (hay( disponibles| abiertos( ahora)?)?|estan disponibles|estan abiertos( ahora)?|puedo elegir)[?!. ]*")
+        if (consulta.matches("(escoge|elige|elige un|escoge un|selecciona|selecciona un) restaurante[?!. ]*")
+                || consulta.matches("(?s).*(quiero|quisiera) (buscar|elegir|escoger|seleccionar) (un |el )?restaurante[?!. ]*")
+                || consulta.matches("(?s).*(que|cuales) restaurantes (hay( disponibles| abiertos( ahora)?)?|estan disponibles|estan abiertos( ahora)?|puedo elegir)[?!. ]*")
                 || consulta.matches("(?s).*(lista|listar|muestra|muestrame|dime) (los )?restaurantes"
                         + "( disponibles| abiertos| abiertos ahora)?[?!. ]*")) {
             return listarRestaurantes(consulta.contains("abiertos"));
@@ -187,14 +189,17 @@ public class AgenteClienteService {
             return new ChatIAResponseDTO(ChatIAResponseDTO.Estado.NO_DATA, soloAbiertos
                     ? "Ahora mismo no hay restaurantes abiertos." : "Por ahora no hay restaurantes disponibles.");
         }
-        var nombres = locales.stream().limit(10).map(local -> local.nombre()).toList();
+        var opciones = locales.stream().limit(10)
+                .map(local -> new ChatIAResponseDTO.OpcionRestaurante(local.id(), local.nombre())).toList();
+        var nombres = opciones.stream().map(ChatIAResponseDTO.OpcionRestaurante::nombre).toList();
         String encabezado = soloAbiertos ? "Restaurantes abiertos ahora" : "Restaurantes disponibles";
         String restantes = locales.size() > nombres.size() ? " Hay más opciones en el selector." : "";
-        return respuesta(encabezado + ": " + String.join(", ", nombres) + "." + restantes
-                + " Puedes elegir uno en el chat para consultar su carta u horario.");
+        return new ChatIAResponseDTO(ChatIAResponseDTO.Estado.ANSWER,
+                encabezado + ": " + String.join(", ", nombres) + "." + restantes
+                + " ¿Cuál te interesa? Puedes decirme el nombre o el número de la opción.", null, null, opciones);
     }
 
-    private ChatIAResponseDTO datosRestaurante(String consulta, Long restauranteId) {
+    ChatIAResponseDTO datosRestaurante(String consulta, Long restauranteId) {
         if (restauranteId == null) {
             return new ChatIAResponseDTO(ChatIAResponseDTO.Estado.CLARIFICATION_REQUIRED,
                     "Selecciona un restaurante en el chat y vuelve a hacer la pregunta.");

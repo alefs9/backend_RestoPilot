@@ -41,11 +41,11 @@ class RouterConversacionalTest {
         when(chats.leer(anyString(), eq(RouterConversacional.Borrador.class)))
                 .thenAnswer(call -> json.readValue(call.getArgument(0, String.class), RouterConversacional.Borrador.class));
         when(chats.guardar(any(), nullable(ConversacionesAgente.Estado.class), anyString(),
-                any(), nullable(String.class), nullable(UUID.class), anyBoolean())).thenAnswer(call -> {
+                any(), nullable(String.class), nullable(UUID.class), anyBoolean(), nullable(Long.class))).thenAnswer(call -> {
             var respuesta = call.getArgument(3, ChatIAResponseDTO.class);
             estado = new ConversacionesAgente.Estado(
                     new ConversacionesAgente.Resumen(id, "Chat", OffsetDateTime.now()),
-                    call.getArgument(4), call.getArgument(5), respuesta.mensaje(), 0);
+                    call.getArgument(4), call.getArgument(5), respuesta.mensaje(), 0, call.getArgument(7));
             return id;
         });
         when(chats.estado(any(), eq(id), eq(false))).thenAnswer(call -> estado);
@@ -98,9 +98,139 @@ class RouterConversacionalTest {
         verify(platos, never()).cambiarDisponibilidad(any(), any());
     }
 
+    @Test
+    void elegirRestauranteConservaElLocalParaLaSiguienteConsultaSinReservar() {
+        var cliente = mock(AgenteClienteService.class);
+        var router = new RouterConversacional(beans.getBeanProvider(ChatModel.class), chats, reservas, platos,
+                restaurantes, cliente, mock(AgenteIAService.class), mock(SeguimientoPedidosChat.class), mock(SeguimientoReservasChat.class), mock(OperarPedidosChat.class), mock(OperarReservasChat.class), mock(OperarCartaChat.class), mock(OperarPagosChat.class), mock(ResumenTurnoChat.class));
+        when(restaurantes.listar()).thenReturn(List.of(
+                new RestauranteResponseDTO(1L, "RestoPilot Central", null, true, true, true, false, null, null)));
+        when(cliente.datosRestaurante("HORARIO", 1L))
+                .thenReturn(new ChatIAResponseDTO(ChatIAResponseDTO.Estado.ANSWER, "Abre a las 10:00."));
+        var ambito = new ConversacionesAgente.Ambito(3L, "CLIENTE", null);
+
+        var eleccion = router.enviar(ambito, null, "Escoge resto pilot central.", null);
+        var horario = router.enviar(ambito, eleccion.conversacionId(), "¿Qué horarios hay disponibles?", null);
+
+        assertEquals(1L, eleccion.restauranteId());
+        assertNull(eleccion.confirmacion());
+        assertEquals("Abre a las 10:00.", horario.respuesta().mensaje());
+        verifyNoInteractions(modelo, reservas);
+    }
+
+    @Test
+    void recomiendaDesdeLaCartaYElegirPorNumeroMantieneElContexto() {
+        var central = new RestauranteResponseDTO(1L, "RestoPilot Central", null, true, true, true, false, null, null);
+        var demo = new RestauranteResponseDTO(2L, "Chifa Demo", null, true, true, true, false, null, null);
+        when(restaurantes.listar()).thenReturn(List.of(central, demo));
+        var chaufa = new PlatoResponseDTO();
+        chaufa.setNombre("Arroz chaufa");
+        chaufa.setDisponible(true);
+        when(platos.listarPorRestaurante(1L)).thenReturn(List.of(chaufa));
+        var router = router();
+        var ambito = new ConversacionesAgente.Ambito(3L, "CLIENTE", null);
+
+        var sugerencias = router.enviar(ambito, null, "Quiero un chifita", null);
+        assertEquals(List.of(1L, 2L), sugerencias.respuesta().restaurantes().stream()
+                .map(ChatIAResponseDTO.OpcionRestaurante::id).toList());
+        when(chats.ultimasOpciones(id)).thenReturn(sugerencias.respuesta().restaurantes());
+        var eleccion = router.enviar(ambito, id, "La segunda", null);
+        assertEquals(2L, eleccion.restauranteId());
+        assertNull(eleccion.confirmacion());
+        verifyNoInteractions(modelo, reservas);
+    }
+
+    @Test
+    void unaTranscripcionDudosaNoPuedeRegenerarNiEjecutarUnaConfirmacion() {
+        var token = UUID.randomUUID();
+        estado = new ConversacionesAgente.Estado(new ConversacionesAgente.Resumen(id, "Chat", OffsetDateTime.now()),
+                null, token, "Resumen original", 0, null);
+        var turno = router().enviar(new ConversacionesAgente.Ambito(3L, "CLIENTE", null),
+                id, "Firma con firma confirma confirma.", null);
+        assertEquals(token, turno.confirmacion());
+        assertEquals("Resumen original", turno.resumenConfirmacion());
+        verifyNoInteractions(modelo, reservas);
+    }
+
+    @Test
+    void seleccionarLocalRetomaLaReservaYOfreceHorariosParaElGrupo() {
+        var fecha = LocalDate.now(java.time.ZoneId.of("America/Lima")).plusDays(2);
+        var local = new RestauranteResponseDTO(1L, "La Terraza", null, true, true, true, false, null, null);
+        when(restaurantes.listar()).thenReturn(List.of(local));
+        when(restaurantes.consultar(1L)).thenReturn(local);
+        interpretar("{\"tipo\":\"RESERVA\",\"fecha\":\"" + fecha + "\"}",
+                "{\"tipo\":\"CONTINUAR\",\"personas\":2}");
+        var ocho = java.time.LocalTime.of(20, 0);
+        when(reservas.consultarHorariosDisponibles(1L, fecha, 2, 90)).thenReturn(List.of(ocho, ocho.plusMinutes(30)));
+        when(reservas.consultarDisponibilidad(eq(1L), eq(fecha), eq(ocho), any(), eq(2)))
+                .thenReturn(List.of(new MesaDisponibilidadDTO(2L, 2, 6, null, null, true)));
+        var router = router();
+        var ambito = new ConversacionesAgente.Ambito(3L, "CLIENTE", null);
+
+        var inicio = router.enviar(ambito, null, "Quiero una reserva", null);
+        assertEquals(1L, inicio.respuesta().restaurantes().getFirst().id());
+        var localElegido = router.enviar(ambito, id, "Escoge La Terraza", null);
+        assertTrue(localElegido.respuesta().mensaje().contains("¿para cuántas personas?"));
+        var horarios = router.enviar(ambito, id, "Para dos", null);
+        assertEquals(List.of(ocho, ocho.plusMinutes(30)), horarios.respuesta().horarios().stream()
+                .map(ChatIAResponseDTO.OpcionHorario::hora).toList());
+        var resumen = router.enviar(ambito, id, "Elijo " + fecha + " 20:00", null);
+        assertNotNull(resumen.confirmacion());
+        assertTrue(resumen.resumenConfirmacion().contains("La Terraza"));
+        verify(reservas, never()).registrarReserva(any());
+    }
+
+    @Test
+    void diaLlenoProponeLaMismaHoraAlDiaSiguiente() {
+        var fecha = LocalDate.now(java.time.ZoneId.of("America/Lima")).plusDays(2);
+        var siguiente = fecha.plusDays(1);
+        var hora = java.time.LocalTime.of(20, 0);
+        var local = new RestauranteResponseDTO(1L, "La Terraza", null, true, true, true, false, null, null);
+        when(restaurantes.listar()).thenReturn(List.of(local));
+        interpretar("{\"tipo\":\"RESERVA\",\"fecha\":\"" + fecha + "\",\"hora\":\"20:00\",\"personas\":2}", "{}");
+        when(reservas.consultarDisponibilidad(eq(1L), eq(siguiente), eq(hora), any(), eq(2)))
+                .thenReturn(List.of(new MesaDisponibilidadDTO(2L, 2, 6, null, null, true)));
+        var router = router();
+        var ambito = new ConversacionesAgente.Ambito(3L, "CLIENTE", null);
+
+        var propuesta = router.enviar(ambito, null, "Reserva para dos", 1L);
+        assertNull(propuesta.confirmacion());
+        assertEquals(List.of(new ChatIAResponseDTO.OpcionHorario(siguiente, hora)), propuesta.respuesta().horarios());
+        when(chats.ultimosHorarios(id)).thenReturn(propuesta.respuesta().horarios());
+        var resumen = router.enviar(ambito, id, "A la misma hora", null);
+        assertNotNull(resumen.confirmacion());
+        assertTrue(resumen.resumenConfirmacion().contains(siguiente.toString()));
+    }
+
+    @Test
+    void moverReservaConservaElLocalYDuracionYPreparaElResumen() {
+        var diaOriginal = LocalDate.now(java.time.ZoneId.of("America/Lima")).plusDays(2);
+        var otroDia = diaOriginal.plusDays(1);
+        var hora = java.time.LocalTime.of(20, 0);
+        var original = new com.restopilot.backend.modules.reservas.dto.ReservaResponseDTO(
+                9L, 3L, 3, 1L, "Central", 2L, "Cliente", diaOriginal, hora, hora.plusHours(1), 3,
+                com.restopilot.backend.modules.reservas.entity.EstadoReserva.CONFIRMADA, "Terraza", null, null);
+        when(reservas.obtenerReservaPorId(9L)).thenReturn(original);
+        interpretar("{\"tipo\":\"CONTINUAR\",\"fecha\":\"" + otroDia + "\"}", "{}");
+        when(reservas.consultarHorariosDisponibles(1L, otroDia, 3, 60, 9L)).thenReturn(List.of(hora));
+        when(reservas.consultarDisponibilidad(1L, otroDia, hora, hora.plusHours(1), 3, 9L))
+                .thenReturn(List.of(new MesaDisponibilidadDTO(2L, 2, 5, null, null, true)));
+        var router = router();
+        var ambito = new ConversacionesAgente.Ambito(2L, "CLIENTE", null);
+
+        assertNull(router.enviar(ambito, null, "Mover reserva #9", 4L).confirmacion());
+        var horarios = router.enviar(ambito, id, "Al día siguiente", 4L);
+        assertEquals(otroDia, horarios.respuesta().horarios().getFirst().fecha());
+        var resumen = router.enviar(ambito, id, "Elijo " + otroDia + " 20:00", 4L);
+        assertNotNull(resumen.confirmacion());
+        assertTrue(resumen.resumenConfirmacion().contains("Central"));
+        assertTrue(resumen.resumenConfirmacion().contains(diaOriginal.toString()));
+        verify(reservas, never()).modificarReserva(anyLong(), any(), any());
+    }
+
     private RouterConversacional router() {
         return new RouterConversacional(beans.getBeanProvider(ChatModel.class), chats, reservas, platos,
-                restaurantes, mock(AgenteClienteService.class), mock(AgenteIAService.class));
+                restaurantes, mock(AgenteClienteService.class), mock(AgenteIAService.class), mock(SeguimientoPedidosChat.class), mock(SeguimientoReservasChat.class), mock(OperarPedidosChat.class), mock(OperarReservasChat.class), mock(OperarCartaChat.class), mock(OperarPagosChat.class), mock(ResumenTurnoChat.class));
     }
 
     private void interpretar(String primero, String segundo) {

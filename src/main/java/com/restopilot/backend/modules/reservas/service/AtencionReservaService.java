@@ -27,14 +27,22 @@ public class AtencionReservaService {
         Reserva r = reservas.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Reserva no encontrada."));
         acceso.exigirGestion(r.getRestaurante().getId());
-        if (r.getEstado() != EstadoReserva.CONFIRMADA)
-            throw new BusinessRuleException("La reserva debe estar CONFIRMADA.");
         return r;
     }
 
     @Transactional
     public ReservaResponseDTO registrarLlegada(Long id) {
+        return registrarLlegada(id, false);
+    }
+
+    @Transactional
+    public ReservaResponseDTO registrarLlegada(Long id, boolean reconocerRegistrada) {
         Reserva r = obtenerParaGestion(id);
+        if (reconocerRegistrada && r.getLlegadaRegistradaEn() != null) {
+            return mapper.toResponse(r).conMensaje("La llegada ya se registró a las "
+                    + r.getLlegadaRegistradaEn().toLocalTime() + ".");
+        }
+        exigirConfirmada(r);
         if (r.getLlegadaRegistradaEn() != null)
             throw new BusinessRuleException("La llegada ya fue registrada.");
         // Se vuelve a evaluar tras adquirir el bloqueo por si transcurrió el límite.
@@ -49,7 +57,16 @@ public class AtencionReservaService {
 
     @Transactional
     public ReservaResponseDTO completar(Long id) {
+        return completar(id, false);
+    }
+
+    @Transactional
+    public ReservaResponseDTO completar(Long id, boolean reconocerCompletada) {
         Reserva r = obtenerParaGestion(id);
+        if (reconocerCompletada && r.getEstado() == EstadoReserva.COMPLETADA) {
+            return mapper.toResponse(r).conMensaje("La reserva ya está completada.");
+        }
+        exigirConfirmada(r);
         if (r.getLlegadaRegistradaEn() == null)
             throw new BusinessRuleException("Debe registrar la llegada antes de completar la reserva.");
         LocalDateTime ahora = LocalDateTime.now(clock);
@@ -61,4 +78,9 @@ public class AtencionReservaService {
         notificaciones.enviar(r.getUsuario().getId(), "Reserva #" + id + ": COMPLETADA.");
         return mapper.toResponse(r).conMensaje("Reserva completada con éxito.");
     }
+    private static void exigirConfirmada(Reserva reserva) {
+        if (reserva.getEstado() != EstadoReserva.CONFIRMADA)
+            throw new BusinessRuleException("La reserva debe estar CONFIRMADA.");
+    }
+
 }

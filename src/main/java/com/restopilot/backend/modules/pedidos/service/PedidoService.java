@@ -66,6 +66,16 @@ public class PedidoService {
     @Transactional(readOnly = true)
     public Page<PedidoResponseDTO> getMisPedidos(Pageable pageable) {
         Page<Pedido> page = pedidoRepository.findByClienteId(currentUser.get().getId(), pageable);
+        return mapearPagina(page);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<PedidoResponseDTO> getMisPedidosActivos(Pageable pageable) {
+        return mapearPagina(pedidoRepository.findByClienteIdAndEstadoIn(currentUser.get().getId(),
+                List.of(EstadoPedido.PENDIENTE, EstadoPedido.EN_PREPARACION, EstadoPedido.LISTO), pageable));
+    }
+
+    private Page<PedidoResponseDTO> mapearPagina(Page<Pedido> page) {
         if (page.isEmpty()) return page.map(pedidoMapper::toResponse);
         var byId = pedidoRepository.findDetailedByIdIn(page.getContent().stream().map(Pedido::getId).toList())
                 .stream().collect(java.util.stream.Collectors.toMap(Pedido::getId, java.util.function.Function.identity()));
@@ -97,6 +107,35 @@ public class PedidoService {
                 pageable, page.getTotalElements());
     }
 
+    @Transactional(readOnly = true)
+    public Page<PedidoResponseDTO> getColaAsistente(Long restauranteId, LocalDate dia, Pageable pageable) {
+        acceso.exigirGestion(restauranteId);
+        var estados = List.of(EstadoPedido.PENDIENTE, EstadoPedido.EN_PREPARACION, EstadoPedido.LISTO);
+        return mapearPagina(dia == null ? pedidoRepository.findByRestauranteIdAndEstadoIn(restauranteId, estados, pageable)
+                : pedidoRepository.findByRestauranteIdAndEstadoInAndFechaCreacionBetween(restauranteId, estados,
+                        dia.atStartOfDay(), dia.atTime(LocalTime.MAX), pageable));
+    }
+
+    public record ResultadoEstado(Long id, PedidoResponseDTO pedido, String resultado) {}
+
+    @Transactional
+    public List<ResultadoEstado> actualizarEstadosAsistente(Long restauranteId, List<Long> ids, EstadoPedido destino) {
+        acceso.exigirGestion(restauranteId);
+        var resultados = new ArrayList<ResultadoEstado>();
+        for (Long id : ids.stream().distinct().sorted().toList()) {
+            var pedido = pedidoRepository.findByIdForUpdate(id).orElse(null);
+            if (pedido == null || !restauranteId.equals(pedido.getRestaurante().getId())) {
+                resultados.add(new ResultadoEstado(id, null, "No disponible en este restaurante."));
+            } else if (destino == null || siguienteEstado(pedido.getEstado()) != destino) {
+                resultados.add(new ResultadoEstado(id, pedidoMapper.toResponse(pedido),
+                        "Sin cambio. Estado actual: " + pedido.getEstado() + "."));
+            } else {
+                resultados.add(new ResultadoEstado(id, guardarEstado(pedido, destino), "Actualizado."));
+            }
+        }
+        return List.copyOf(resultados);
+    }
+
     @Transactional
     public PedidoResponseDTO actualizarPedido(Long id, PedidoRequestDTO request) {
         Pedido pedido = buscarParaGestion(id);
@@ -115,18 +154,25 @@ public class PedidoService {
     @Transactional
     public PedidoResponseDTO actualizarEstado(Long id, EstadoPedido nuevoEstado) {
         Pedido pedido = buscarParaGestion(id);
-        EstadoPedido siguiente = switch (pedido.getEstado()) {
+        if (nuevoEstado == null || nuevoEstado != siguienteEstado(pedido.getEstado())) {
+            throw new BusinessRuleException("Transición de estado no válida. El pedido debe pasar por la etapa de preparación.");
+        }
+        return guardarEstado(pedido, nuevoEstado);
+    }
+
+    public static EstadoPedido siguienteEstado(EstadoPedido estado) {
+        return switch (estado) {
             case PENDIENTE -> EstadoPedido.EN_PREPARACION;
             case EN_PREPARACION -> EstadoPedido.LISTO;
             case LISTO -> EstadoPedido.ENTREGADO;
             case ENTREGADO, CANCELADO -> null;
         };
-        if (nuevoEstado == null || nuevoEstado != siguiente) {
-            throw new BusinessRuleException("Transición de estado no válida. El pedido debe pasar por la etapa de preparación.");
-        }
-        pedido.setEstado(nuevoEstado);
+    }
+
+    private PedidoResponseDTO guardarEstado(Pedido pedido, EstadoPedido estado) {
+        pedido.setEstado(estado);
         Pedido guardado = pedidoRepository.saveAndFlush(pedido);
-        notificaciones.enviar(pedido.getCliente().getId(), "Pedido #" + id + ": " + nuevoEstado);
+        notificaciones.enviar(pedido.getCliente().getId(), "Pedido #" + pedido.getId() + ": " + estado);
         return pedidoMapper.toResponse(guardado);
     }
 
@@ -149,13 +195,28 @@ public class PedidoService {
             throw new ResourceNotFoundException("Pedido no encontrado.");
         }
         if (pedido.getEstado() == EstadoPedido.CANCELADO) return;
-        if (pedido.getEstado() != EstadoPedido.PENDIENTE || pagos.estaPagado(id)) {
+        validarCancelacionPropia(pedido);
+        cancelar(pedido);
+    }
+
+    @Transactional(readOnly = true)
+    public PedidoResponseDTO prepararCancelacionPropia(Long id) {
+        var cliente = currentUser.get();
+        var pedido = pedidoRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Pedido no encontrado."));
+        if (cliente.getRol() != Rol.CLIENTE || !Objects.equals(pedido.getCliente().getId(), cliente.getId())) {
+            throw new ResourceNotFoundException("Pedido no encontrado.");
+        }
+        validarCancelacionPropia(pedido);
+        return pedidoMapper.toResponse(pedido);
+    }
+
+    private void validarCancelacionPropia(Pedido pedido) {
+        if (pedido.getEstado() != EstadoPedido.PENDIENTE || pagos.estaPagado(pedido.getId())) {
             throw new BusinessRuleException("Solo puedes cancelar un pedido pendiente y no pagado.");
         }
         if (pedido.getLimiteCancelacion() == null || !LocalDateTime.now(clock).isBefore(pedido.getLimiteCancelacion())) {
             throw new BusinessRuleException("El plazo para cancelar este pedido ha vencido.");
         }
-        cancelar(pedido);
     }
 
     private void cancelar(Pedido pedido) {

@@ -13,6 +13,10 @@ public interface PlatoRepository extends JpaRepository<Plato, Long> {
     List<Plato> findByRestauranteId(Long restauranteId);
     @EntityGraph(attributePaths = "categoria")
     List<Plato> findByRestauranteIdAndCategoriaId(Long restauranteId, Long categoriaId);
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("select p from Plato p where p.id = :id")
+    java.util.Optional<Plato> findByIdForUpdate(@org.springframework.data.repository.query.Param("id") Long id);
+
     boolean existsByCategoriaId(Long categoriaId);
     List<Plato> findByCategoriaId(Long categoriaId);
 }

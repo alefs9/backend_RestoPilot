@@ -19,7 +19,7 @@ public class ConversacionesAgente {
     private static final String CHATS = "restopilot.agente_conversaciones";
     private static final String MENSAJES = "restopilot.agente_mensajes";
     private static final String CONFIRMACIONES = "restopilot.agente_confirmaciones";
-    private static final String CUENTA = "usuario_id = ? AND rol = ? AND restaurante_id IS NOT DISTINCT FROM ?"
+    private static final String CUENTA = "usuario_id = ? AND rol = ? AND (rol = 'CLIENTE' OR restaurante_id IS NOT DISTINCT FROM ?)"
             + " AND actualizado_en > CURRENT_TIMESTAMP - INTERVAL '90 days'";
 
     private final JdbcTemplate jdbc;
@@ -28,8 +28,8 @@ public class ConversacionesAgente {
     public record Ambito(Long usuario, String rol, Long restaurante) {}
     public record Resumen(UUID id, String titulo, OffsetDateTime actualizadoEn) {}
     public record Mensaje(String usuario, ChatIAResponseDTO asistente) {}
-    public record Conversacion(Resumen resumen, List<Mensaje> mensajes, UUID confirmacion, String resumenConfirmacion) {}
-    record Estado(Resumen resumen, String borrador, UUID confirmacion, String resumenConfirmacion, long version) {}
+    public record Conversacion(Resumen resumen, List<Mensaje> mensajes, UUID confirmacion, String resumenConfirmacion, Long restauranteId) {}
+    record Estado(Resumen resumen, String borrador, UUID confirmacion, String resumenConfirmacion, long version, Long restauranteId) {}
 
     public List<Resumen> listar(Ambito ambito) {
         return jdbc.query("SELECT id, titulo, actualizado_en FROM " + CHATS + " WHERE " + CUENTA
@@ -45,7 +45,58 @@ public class ConversacionesAgente {
                         + " WHERE conversacion_id = ? ORDER BY id",
                 (rs, row) -> rs.getString(1).equals("usuario") ? new Mensaje(rs.getString(2), null)
                         : new Mensaje(null, leer(rs.getString(2), ChatIAResponseDTO.class)), id);
-        return new Conversacion(estado.resumen(), mensajes, estado.confirmacion(), estado.confirmacion() == null ? null : estado.resumenConfirmacion());
+        return new Conversacion(estado.resumen(), mensajes, estado.confirmacion(), estado.confirmacion() == null ? null : estado.resumenConfirmacion(), estado.restauranteId());
+    }
+
+    List<ChatIAResponseDTO.OpcionRestaurante> ultimasOpciones(UUID id) {
+        return ultimoMensaje(id).map(ChatIAResponseDTO::restaurantes).orElseGet(List::of);
+    }
+
+    List<ChatIAResponseDTO.OpcionHorario> ultimosHorarios(UUID id) {
+        return ultimoMensaje(id).map(ChatIAResponseDTO::horarios).orElseGet(List::of);
+    }
+
+    List<ChatIAResponseDTO.PedidoChat> ultimosPedidos(UUID id) {
+        return ultimoMensaje(id).map(ChatIAResponseDTO::pedidos).orElseGet(List::of);
+    }
+
+    List<ChatIAResponseDTO.ReservaChat> ultimasReservas(UUID id) {
+        return ultimoMensaje(id).map(ChatIAResponseDTO::reservas).orElseGet(List::of);
+    }
+
+    List<ChatIAResponseDTO.PlatoChat> ultimosPlatos(UUID id) {
+        return ultimoMensaje(id).map(ChatIAResponseDTO::platos).orElseGet(List::of);
+    }
+
+    Long reservaSeleccionada(UUID id) {
+        return jdbc.query("SELECT contenido FROM " + MENSAJES
+                        + " WHERE conversacion_id = ? AND autor = 'asistente'"
+                        + " AND jsonb_path_exists(contenido::jsonb, '$.reservas[*] ? (@.seleccionada == true)')"
+                        + " ORDER BY id DESC LIMIT 1",
+                (rs, row) -> leer(rs.getString(1), ChatIAResponseDTO.class), id).stream()
+                .flatMap(respuesta -> respuesta.reservas().stream()).filter(ChatIAResponseDTO.ReservaChat::seleccionada)
+                .map(ChatIAResponseDTO.ReservaChat::id).findFirst().orElse(null);
+    }
+
+    Long pedidoSeleccionado(UUID id) {
+        return jdbc.query("SELECT contenido FROM " + MENSAJES
+                        + " WHERE conversacion_id = ? AND autor = 'asistente'"
+                        + " AND contenido::jsonb ->> 'pedidoId' IS NOT NULL ORDER BY id DESC LIMIT 1",
+                (rs, row) -> leer(rs.getString(1), ChatIAResponseDTO.class).pedidoId(), id)
+                .stream().findFirst().orElse(null);
+    }
+
+    private java.util.Optional<ChatIAResponseDTO> ultimoMensaje(UUID id) {
+        return jdbc.query("SELECT contenido FROM " + MENSAJES
+                        + " WHERE conversacion_id = ? AND autor = 'asistente' ORDER BY id DESC LIMIT 1",
+                (rs, row) -> leer(rs.getString(1), ChatIAResponseDTO.class), id).stream().findFirst();
+    }
+
+    @Transactional
+    public void invalidarConfirmacion(Ambito ambito, UUID id, UUID confirmacion) {
+        jdbc.update("UPDATE " + CHATS + " SET confirmacion = NULL, resumen_confirmacion = NULL, "
+                + "version = version + 1 WHERE id = ? AND confirmacion = ? AND " + CUENTA,
+                id, confirmacion, ambito.usuario(), ambito.rol(), ambito.restaurante());
     }
 
     public void eliminar(Ambito ambito, UUID id) {
@@ -71,17 +122,17 @@ public class ConversacionesAgente {
     public Estado estado(Ambito ambito, UUID id, boolean bloquear) {
         return jdbc.query("SELECT id, titulo, actualizado_en, version,"
                         + " CASE WHEN borrador_en > CURRENT_TIMESTAMP - INTERVAL '30 minutes' THEN borrador END,"
-                        + " CASE WHEN borrador_en > CURRENT_TIMESTAMP - INTERVAL '30 minutes' THEN confirmacion END, resumen_confirmacion"
+                        + " CASE WHEN borrador_en > CURRENT_TIMESTAMP - INTERVAL '30 minutes' THEN confirmacion END, resumen_confirmacion, restaurante_id"
                         + " FROM " + CHATS + " WHERE id = ? AND " + CUENTA + (bloquear ? " FOR UPDATE" : ""),
                 (rs, row) -> new Estado(new Resumen(rs.getObject(1, UUID.class), rs.getString(2),
                         rs.getObject(3, OffsetDateTime.class)), rs.getString(5), rs.getObject(6, UUID.class),
-                        rs.getString(7), rs.getLong(4)), id, ambito.usuario(), ambito.rol(), ambito.restaurante()).stream()
+                        rs.getString(7), rs.getLong(4), rs.getObject(8, Long.class)), id, ambito.usuario(), ambito.rol(), ambito.restaurante()).stream()
                 .findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Conversación no encontrada."));
     }
 
     @Transactional
     public UUID guardar(Ambito ambito, Estado anterior, String mensaje, ChatIAResponseDTO respuesta,
-                        String borrador, UUID confirmacion, boolean actualizarBorrador) {
+                        String borrador, UUID confirmacion, boolean actualizarBorrador, Long restauranteSeleccionado) {
         UUID id;
         if (anterior == null) {
             id = UUID.randomUUID();
@@ -89,7 +140,7 @@ public class ConversacionesAgente {
                     StringBuilder::appendCodePoint, StringBuilder::append).toString();
             jdbc.update("INSERT INTO " + CHATS + " (id, usuario_id, rol, restaurante_id, titulo, actualizado_en)"
                     + " VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)", id, ambito.usuario(), ambito.rol(),
-                    ambito.restaurante(), titulo);
+                    ambito.rol().equals("CLIENTE") ? restauranteSeleccionado : ambito.restaurante(), titulo);
         } else {
             id = anterior.resumen().id();
             if (estado(ambito, id, true).version() != anterior.version()) {
@@ -99,6 +150,9 @@ public class ConversacionesAgente {
         if (actualizarBorrador) actualizarBorrador(id, borrador, confirmacion, confirmacion == null ? null : respuesta.mensaje());
         else jdbc.update("UPDATE " + CHATS + " SET actualizado_en = CURRENT_TIMESTAMP,"
                 + " version = version + 1 WHERE id = ?", id);
+        if (anterior != null && ambito.rol().equals("CLIENTE") && restauranteSeleccionado != null) {
+            jdbc.update("UPDATE " + CHATS + " SET restaurante_id = ? WHERE id = ?", restauranteSeleccionado, id);
+        }
         guardarMensaje(id, "usuario", mensaje);
         guardarMensaje(id, "asistente", escribir(respuesta));
         return id;
