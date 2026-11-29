@@ -52,6 +52,8 @@ public class AgenteClienteService {
             Para las consultas restantes, responde únicamente una palabra.
             PEDIDO si quiere conocer el estado de su pedido más reciente.
             RESERVA si quiere conocer el estado de su reserva más reciente.
+            RESTAURANTES para enumerar restaurantes disponibles.
+            RESTAURANTES_ABIERTOS para enumerar restaurantes abiertos ahora.
             HORARIO para el horario del restaurante seleccionado o si está abierto ahora.
             DIRECCION para saber dónde queda el restaurante seleccionado.
             ATENCION para saber si el restaurante seleccionado tiene delivery o atención en el local.
@@ -86,9 +88,10 @@ public class AgenteClienteService {
                     + "No puedo administrar servidores, cambiar permisos ni revelar credenciales.");
         }
         if (consulta.matches("(hola|buenas|buenos dias|buenas tardes|buenas noches|ayuda)[!?. ]*")) {
-            return respuesta("Hola. Puedes preguntarme por tu ultimo pedido o reserva sin elegir restaurante. "
-                    + "Tambien puedo consultar la carta, recomendar platos y revisar horarios de un restaurante.");
+            return respuesta("¡Hola! ¿Quieres buscar un restaurante o revisar un pedido?");
         }
+        var listado = consultaListado(mensaje);
+        if (listado != null) return listado;
         // Las consultas personales no dependen de un restaurante ni del clasificador de IA.
         if (!consulta.matches("(?s).*(cancel|modific|cambi|[0-9]).*")
                 && consulta.matches("(?s).*(mi|mis) (ultimo |ultima )?pedido(s)?.*")) {
@@ -125,6 +128,8 @@ public class AgenteClienteService {
         return switch (intent == null ? "" : intent.strip().toUpperCase(Locale.ROOT)) {
             case "PRIVACIDAD" -> privacidad();
             case "SEGURIDAD" -> seguridad();
+            case "RESTAURANTES" -> listarRestaurantes(false);
+            case "RESTAURANTES_ABIERTOS" -> listarRestaurantes(true);
             case "PEDIDO" -> ultimoPedido(clienteId);
             case "NUMERO_PEDIDO" -> new ChatIAResponseDTO(ChatIAResponseDTO.Estado.CLARIFICATION_REQUIRED,
                     "Indica el número del pedido que quieres cancelar.");
@@ -162,6 +167,31 @@ public class AgenteClienteService {
         } catch (BusinessRuleException ex) {
             return new ChatIAResponseDTO(ChatIAResponseDTO.Estado.ANSWER, ex.getMessage(), null, Long.valueOf(numero));
         }
+    }
+
+    ChatIAResponseDTO consultaListado(String mensaje) {
+        String consulta = Normalizer.normalize(mensaje, Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT).strip();
+        if (consulta.matches("(?s).*(que|cuales) restaurantes (hay( disponibles| abiertos( ahora)?)?|estan disponibles|estan abiertos( ahora)?|puedo elegir)[?!. ]*")
+                || consulta.matches("(?s).*(lista|listar|muestra|muestrame|dime) (los )?restaurantes"
+                        + "( disponibles| abiertos| abiertos ahora)?[?!. ]*")) {
+            return listarRestaurantes(consulta.contains("abiertos"));
+        }
+        return null;
+    }
+
+    private ChatIAResponseDTO listarRestaurantes(boolean soloAbiertos) {
+        var locales = restaurantes.listar().stream().filter(local -> local.activo()
+                && (!soloAbiertos || local.abierto())).toList();
+        if (locales.isEmpty()) {
+            return new ChatIAResponseDTO(ChatIAResponseDTO.Estado.NO_DATA, soloAbiertos
+                    ? "Ahora mismo no hay restaurantes abiertos." : "Por ahora no hay restaurantes disponibles.");
+        }
+        var nombres = locales.stream().limit(10).map(local -> local.nombre()).toList();
+        String encabezado = soloAbiertos ? "Restaurantes abiertos ahora" : "Restaurantes disponibles";
+        String restantes = locales.size() > nombres.size() ? " Hay más opciones en el selector." : "";
+        return respuesta(encabezado + ": " + String.join(", ", nombres) + "." + restantes
+                + " Puedes elegir uno en el chat para consultar su carta u horario.");
     }
 
     private ChatIAResponseDTO datosRestaurante(String consulta, Long restauranteId) {

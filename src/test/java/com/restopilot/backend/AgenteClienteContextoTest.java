@@ -27,6 +27,21 @@ class AgenteClienteContextoTest {
                 servicio.responder("Cual es mi ultima reserva?", 7L, null).estado());
         verify(reservas).findPaginaUsuario(eq(7L), any());
     }
+    @Test void enumeraRestaurantesDisponiblesYFiltraAbiertosSinModelo() {
+        var locales = mock(com.restopilot.backend.modules.restaurante.service.ConsultaRestauranteService.class);
+        when(locales.listar()).thenReturn(java.util.List.of(
+                new com.restopilot.backend.modules.restaurante.dto.RestauranteResponseDTO(
+                        1L, "La Terraza", null, true, true, true, false, null, null),
+                new com.restopilot.backend.modules.restaurante.dto.RestauranteResponseDTO(
+                        2L, "El Patio", null, true, false, true, false, null, null)));
+        var servicio = new AgenteClienteService(null, null, null, locales, null, null);
+
+        var disponibles = servicio.responder("¿Qué restaurantes hay disponibles?", 7L, null);
+        assertTrue(disponibles.mensaje().contains("La Terraza, El Patio"));
+        var abiertos = servicio.responder("¿Qué restaurantes están abiertos ahora?", 7L, null);
+        assertTrue(abiertos.mensaje().contains("La Terraza"));
+        assertFalse(abiertos.mensaje().contains("El Patio"));
+    }
     @Test void saludoYLimitesSinAccederADatos() {
         var pedidos = mock(PedidoRepository.class);
         var servicio = new AgenteClienteService(null, pedidos, null, null, null, null);

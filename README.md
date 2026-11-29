@@ -76,3 +76,21 @@ US18 registra pagos recibidos por otros medios; no se integra una pasarela. Las 
 ## Cierre del Sprint 2 sin IA
 
 Ver [cobertura y resultados del backend](docs/CIERRE-BACKEND-SPRINT2.md). Documentación de la API en `/swagger-ui/index.html` y `/v3/api-docs`.
+
+## Historial y acciones del asistente
+
+Aplicar `docs/sql/005_conversaciones_agente.sql` a la base PostgreSQL del
+backend antes de habilitar la versión con historial. Las tablas son de uso
+exclusivo de Spring. La conexión de Spring debe usar el rol propietario de
+las tablas o un rol de servidor autorizado con acceso equivalente.
+
+La API de conversaciones vive bajo `/api/ia/conversaciones`. La SPA puede
+seguir usando las rutas previas cuando el historial todavía no está disponible.
+El historial caduca tras 90 días sin actividad y los borradores tras 30
+minutos sin actualizarse. El trabajo programado de Spring purga los datos
+caducados.
+
+Para comprobar el almacén con PostgreSQL, aplicar primero la migración
+en una base de pruebas aislada y ejecutar `mvn -Dtest=ConversacionesPostgresTest test`
+con `RESTOPILOT_CHAT_TEST_JDBC`, `RESTOPILOT_CHAT_TEST_USER` y
+`RESTOPILOT_CHAT_TEST_PASSWORD` configurados para esa base.
