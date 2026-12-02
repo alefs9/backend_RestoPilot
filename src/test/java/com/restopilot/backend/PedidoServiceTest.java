@@ -67,11 +67,72 @@ class PedidoServiceTest {
     @Mock private com.restopilot.backend.modules.reservas.repository.MesaRepository mesas;
     @Mock private com.restopilot.backend.modules.pagos.service.PagoService pagos;
     @Mock private com.restopilot.backend.modules.notificaciones.service.NotificacionService notificaciones;
+    @Mock private com.restopilot.backend.modules.pedidos.service.CotizarDeliveryService delivery;
 
     @org.junit.jupiter.api.BeforeEach
     void configurarServicio() {
         pedidoService = new PedidoService(pedidoRepository, restauranteRepository, platos, pedidoMapper,
-                currentUser, acceso, mesas, pagos, notificaciones, clock);
+                currentUser, acceso, mesas, pagos, notificaciones, clock, delivery);
+    }
+
+    @Test
+    void loteDeEstadosActualizaSoloLasTransicionesValidasDelRestaurante() {
+        var local = new Restaurante();
+        local.setId(1L);
+        var otroLocal = new Restaurante();
+        otroLocal.setId(2L);
+        var cliente = new Usuario();
+        cliente.setId(7L);
+        var elegible = new Pedido();
+        elegible.setId(48L);
+        elegible.setRestaurante(local);
+        elegible.setCliente(cliente);
+        elegible.setEstado(EstadoPedido.EN_PREPARACION);
+        var entregado = new Pedido();
+        entregado.setId(52L);
+        entregado.setRestaurante(local);
+        entregado.setEstado(EstadoPedido.ENTREGADO);
+        var ajeno = new Pedido();
+        ajeno.setId(53L);
+        ajeno.setRestaurante(otroLocal);
+        ajeno.setEstado(EstadoPedido.EN_PREPARACION);
+
+        when(pedidoRepository.findByIdForUpdate(48L)).thenReturn(Optional.of(elegible));
+        when(pedidoRepository.findByIdForUpdate(52L)).thenReturn(Optional.of(entregado));
+        when(pedidoRepository.findByIdForUpdate(53L)).thenReturn(Optional.of(ajeno));
+        when(pedidoRepository.saveAndFlush(elegible)).thenReturn(elegible);
+
+        var resultado = pedidoService.actualizarEstadosAsistente(1L, List.of(53L, 48L, 52L, 48L), EstadoPedido.LISTO);
+
+        verify(acceso).exigirGestion(1L);
+        verify(pedidoRepository).saveAndFlush(elegible);
+        verify(pedidoRepository, never()).saveAndFlush(entregado);
+        verify(pedidoRepository, never()).saveAndFlush(ajeno);
+        assertEquals("Actualizado.", resultado.get(0).resultado());
+        assertTrue(resultado.get(1).resultado().contains("ENTREGADO"));
+        assertNull(resultado.get(2).pedido());
+        assertEquals(EstadoPedido.LISTO, elegible.getEstado());
+    }
+
+    @Test
+    void precioDistintoAlResumenNoRegistraPedido() {
+        var local = new Restaurante();
+        local.setId(1L);
+        local.setActivo(true);
+        var plato = new Plato();
+        plato.setId(3L);
+        plato.setRestauranteId(1L);
+        plato.setNombre("Chaufa");
+        plato.setDisponible(true);
+        plato.setPrecio(new java.math.BigDecimal("17.00"));
+        when(restauranteRepository.findById(1L)).thenReturn(Optional.of(local));
+        when(platos.findById(3L)).thenReturn(Optional.of(plato));
+
+        var detalle = new com.restopilot.backend.modules.pedidos.dto.DetallePedidoRequestDTO(3L, 2, null);
+        var solicitud = new PedidoRequestDTO(1L, TipoEntrega.RECOGER, null, null, List.of(detalle));
+        assertThrows(BusinessRuleException.class, () -> pedidoService.crearPedido(solicitud,
+                java.util.Map.of(3L, new java.math.BigDecimal("16.50"))));
+        verify(pedidoRepository, never()).save(any());
     }
 
     @Test

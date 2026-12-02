@@ -76,3 +76,41 @@ US18 registra pagos recibidos por otros medios; no se integra una pasarela. Las 
 ## Cierre del Sprint 2 sin IA
 
 Ver [cobertura y resultados del backend](docs/CIERRE-BACKEND-SPRINT2.md). Documentación de la API en `/swagger-ui/index.html` y `/v3/api-docs`.
+
+## Historial y acciones del asistente
+
+Aplicar `docs/sql/005_conversaciones_agente.sql` a la base PostgreSQL del
+backend antes de habilitar la versión con historial. Las tablas son de uso
+exclusivo de Spring. La conexión de Spring debe usar el rol propietario de
+las tablas o un rol de servidor autorizado con acceso equivalente.
+
+Aplicar también `docs/sql/006_bloqueos_reserva.sql` antes de arrancar la
+versión que consulta bloqueos desde la disponibilidad de reservas. La tabla
+se administra desde Spring y no se expone a los roles públicos de Supabase.
+
+Aplicar `docs/sql/007_avisos_operativos.sql` para habilitar las reglas y el
+registro de avisos emitidos. Spring comprueba las reglas activas cada
+15 segundos y publica los avisos en las notificaciones de su destinatario.
+
+Aplicar `docs/sql/008_cobertura_delivery.sql` para el delivery del asistente.
+La cobertura se configura en `restopilot.coberturas_delivery` por restaurante y
+distrito, con tarifa en soles. Guardar el distrito en minúsculas y sin tildes.
+Un restaurante debe tener delivery habilitado y al menos un distrito configurado
+para que el asistente cotice el envío.
+
+Aplicar `docs/sql/009_zonas_reserva.sql` después de la migración de bloqueos.
+La columna `restopilot.mesas.zona` agrupa mesas del mismo local para bloquear
+o reabrir franjas. Guardar el nombre de la zona en minúsculas y sin tildes.
+Por ejemplo, con mesas asignadas a `terraza`, se puede pedir «bloquea mañana
+de 14:00 a 16:00 zona terraza».
+
+La API de conversaciones vive bajo `/api/ia/conversaciones`. La SPA puede
+seguir usando las rutas previas cuando el historial todavía no está disponible.
+El historial caduca tras 90 días sin actividad y los borradores tras 30
+minutos sin actualizarse. El trabajo programado de Spring purga los datos
+caducados.
+
+Para comprobar el almacén con PostgreSQL, aplicar primero la migración
+en una base de pruebas aislada y ejecutar `mvn -Dtest=ConversacionesPostgresTest test`
+con `RESTOPILOT_CHAT_TEST_JDBC`, `RESTOPILOT_CHAT_TEST_USER` y
+`RESTOPILOT_CHAT_TEST_PASSWORD` configurados para esa base.

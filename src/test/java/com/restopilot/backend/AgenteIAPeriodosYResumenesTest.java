@@ -74,6 +74,7 @@ class AgenteIAPeriodosYResumenesTest {
     @Autowired PasswordEncoder encoder;
     @Autowired PedidoRepository pedidos;
     @Autowired PagoRepository pagos;
+    @Autowired com.restopilot.backend.modules.reportes.repository.ReporteRepository reportes;
     @Autowired CategoriaRepository categorias;
     @Autowired PlatoRepository platos;
     @Autowired MesaRepository mesas;
@@ -218,6 +219,20 @@ class AgenteIAPeriodosYResumenesTest {
         assertTrue(mensajeDemanda.contains("Horarios de mayor demanda"));
         assertTrue(mensajeDemanda.contains("13:00 - 14:00"));
         assertNotNull(respDemanda.getBody().at("/datos/horariosMayorDemanda"));
+    }
+
+    @Test
+    void recuperaLosRegistrosDetrasDeLaComparacionPorRestauranteYRango() {
+        var fecha = LocalDate.of(2026, 10, 15);
+        prepararDatosVentaYReserva(fecha);
+        var inicio = fecha.atStartOfDay();
+        var pedidosPeriodo = reportes.pedidosParaComparar(restaurante.getId(), inicio, inicio.plusDays(1));
+        assertEquals(1, pedidosPeriodo.size());
+        assertEquals(TipoEntrega.SALON, pedidosPeriodo.getFirst()[1]);
+        assertEquals(new BigDecimal("125.00"), pedidosPeriodo.getFirst()[2]);
+        assertEquals(1, reportes.reservasParaComparar(restaurante.getId(), fecha, fecha).size());
+        assertEquals(1, reportes.platosParaComparar(restaurante.getId(), inicio, inicio.plusDays(1)).size());
+        assertTrue(reportes.pedidosParaComparar(restaurante.getId(), inicio, inicio.plusHours(12)).isEmpty());
     }
 
     private void prepararDatosVenta(LocalDate fecha) {

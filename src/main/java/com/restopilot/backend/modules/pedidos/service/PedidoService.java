@@ -35,12 +35,25 @@ public class PedidoService {
     private final PagoService pagos;
     private final NotificacionService notificaciones;
     private final Clock clock;
+    private final CotizarDeliveryService delivery;
 
     @Transactional
     public PedidoResponseDTO crearPedido(PedidoRequestDTO request) {
+        return crearPedido(request, null);
+    }
+
+    @Transactional
+    public PedidoResponseDTO crearPedido(PedidoRequestDTO request, java.util.Map<Long, BigDecimal> preciosConfirmados) {
+        return crearPedido(request, preciosConfirmados, null);
+    }
+
+    @Transactional
+    public PedidoResponseDTO crearPedido(PedidoRequestDTO request, java.util.Map<Long, BigDecimal> preciosConfirmados,
+                                         CotizarDeliveryService.Cotizacion envio) {
         Usuario cliente = currentUser.get();
-        Restaurante restaurante = restauranteRepository.findById(request.restauranteId())
-                .orElseThrow(() -> new ResourceNotFoundException("Restaurante no encontrado"));
+        var encontrado = envio == null ? restauranteRepository.findById(request.restauranteId())
+                : restauranteRepository.findByIdForUpdate(request.restauranteId());
+        Restaurante restaurante = encontrado.orElseThrow(() -> new ResourceNotFoundException("Restaurante no encontrado"));
         if (!Boolean.TRUE.equals(restaurante.getActivo())) {
             throw new BusinessRuleException("Lo sentimos, el restaurante se encuentra inactivo actualmente.");
         }
@@ -57,7 +70,20 @@ public class PedidoService {
         pedido.setLimiteCancelacion(LocalDateTime.now(clock).plusMinutes(5));
         pedido.setDetalles(new ArrayList<>());
         aplicarModalidad(pedido, request);
+        if (envio != null) {
+            if (request.tipoEntrega() != TipoEntrega.DELIVERY || !envio.destino().equals(pedido.getDireccionEntrega())) {
+                throw new BusinessRuleException("La dirección del pedido no coincide con la cotización.");
+            }
+            delivery.revalidar(request.restauranteId(), envio);
+            pedido.setTarifaDelivery(envio.tarifa());
+        }
         actualizarDetalles(pedido, request.detalles());
+        if (preciosConfirmados != null && pedido.getDetalles().stream().anyMatch(detalle -> {
+            var precioConfirmado = preciosConfirmados.get(detalle.getPlato().getId());
+            return precioConfirmado == null || precioConfirmado.compareTo(detalle.getPrecioUnitario()) != 0;
+        })) {
+            throw new BusinessRuleException("Cambió el precio de un plato. Revisa el carrito antes de volver a confirmar.");
+        }
         Pedido guardado = pedidoRepository.save(pedido);
         pagos.sincronizarPendiente(guardado);
         return pedidoMapper.toResponse(guardado);
@@ -66,6 +92,16 @@ public class PedidoService {
     @Transactional(readOnly = true)
     public Page<PedidoResponseDTO> getMisPedidos(Pageable pageable) {
         Page<Pedido> page = pedidoRepository.findByClienteId(currentUser.get().getId(), pageable);
+        return mapearPagina(page);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<PedidoResponseDTO> getMisPedidosActivos(Pageable pageable) {
+        return mapearPagina(pedidoRepository.findByClienteIdAndEstadoIn(currentUser.get().getId(),
+                List.of(EstadoPedido.PENDIENTE, EstadoPedido.EN_PREPARACION, EstadoPedido.LISTO), pageable));
+    }
+
+    private Page<PedidoResponseDTO> mapearPagina(Page<Pedido> page) {
         if (page.isEmpty()) return page.map(pedidoMapper::toResponse);
         var byId = pedidoRepository.findDetailedByIdIn(page.getContent().stream().map(Pedido::getId).toList())
                 .stream().collect(java.util.stream.Collectors.toMap(Pedido::getId, java.util.function.Function.identity()));
@@ -97,6 +133,35 @@ public class PedidoService {
                 pageable, page.getTotalElements());
     }
 
+    @Transactional(readOnly = true)
+    public Page<PedidoResponseDTO> getColaAsistente(Long restauranteId, LocalDate dia, Pageable pageable) {
+        acceso.exigirGestion(restauranteId);
+        var estados = List.of(EstadoPedido.PENDIENTE, EstadoPedido.EN_PREPARACION, EstadoPedido.LISTO);
+        return mapearPagina(dia == null ? pedidoRepository.findByRestauranteIdAndEstadoIn(restauranteId, estados, pageable)
+                : pedidoRepository.findByRestauranteIdAndEstadoInAndFechaCreacionBetween(restauranteId, estados,
+                        dia.atStartOfDay(), dia.atTime(LocalTime.MAX), pageable));
+    }
+
+    public record ResultadoEstado(Long id, PedidoResponseDTO pedido, String resultado) {}
+
+    @Transactional
+    public List<ResultadoEstado> actualizarEstadosAsistente(Long restauranteId, List<Long> ids, EstadoPedido destino) {
+        acceso.exigirGestion(restauranteId);
+        var resultados = new ArrayList<ResultadoEstado>();
+        for (Long id : ids.stream().distinct().sorted().toList()) {
+            var pedido = pedidoRepository.findByIdForUpdate(id).orElse(null);
+            if (pedido == null || !restauranteId.equals(pedido.getRestaurante().getId())) {
+                resultados.add(new ResultadoEstado(id, null, "No disponible en este restaurante."));
+            } else if (destino == null || siguienteEstado(pedido.getEstado()) != destino) {
+                resultados.add(new ResultadoEstado(id, pedidoMapper.toResponse(pedido),
+                        "Sin cambio. Estado actual: " + pedido.getEstado() + "."));
+            } else {
+                resultados.add(new ResultadoEstado(id, guardarEstado(pedido, destino), "Actualizado."));
+            }
+        }
+        return List.copyOf(resultados);
+    }
+
     @Transactional
     public PedidoResponseDTO actualizarPedido(Long id, PedidoRequestDTO request) {
         Pedido pedido = buscarParaGestion(id);
@@ -105,6 +170,10 @@ public class PedidoService {
         }
         if (!pedido.getRestaurante().getId().equals(request.restauranteId())) {
             throw new BusinessRuleException("No se puede cambiar el restaurante del pedido.");
+        }
+        if (pedido.getTarifaDelivery() != null && (request.tipoEntrega() != TipoEntrega.DELIVERY
+                || request.direccionEntrega() == null || !request.direccionEntrega().strip().equals(pedido.getDireccionEntrega()))) {
+            throw new BusinessRuleException("La modalidad y dirección están asociadas a una tarifa de envío confirmada.");
         }
         aplicarModalidad(pedido, request);
         actualizarDetalles(pedido, request.detalles());
@@ -115,18 +184,25 @@ public class PedidoService {
     @Transactional
     public PedidoResponseDTO actualizarEstado(Long id, EstadoPedido nuevoEstado) {
         Pedido pedido = buscarParaGestion(id);
-        EstadoPedido siguiente = switch (pedido.getEstado()) {
+        if (nuevoEstado == null || nuevoEstado != siguienteEstado(pedido.getEstado())) {
+            throw new BusinessRuleException("Transición de estado no válida. El pedido debe pasar por la etapa de preparación.");
+        }
+        return guardarEstado(pedido, nuevoEstado);
+    }
+
+    public static EstadoPedido siguienteEstado(EstadoPedido estado) {
+        return switch (estado) {
             case PENDIENTE -> EstadoPedido.EN_PREPARACION;
             case EN_PREPARACION -> EstadoPedido.LISTO;
             case LISTO -> EstadoPedido.ENTREGADO;
             case ENTREGADO, CANCELADO -> null;
         };
-        if (nuevoEstado == null || nuevoEstado != siguiente) {
-            throw new BusinessRuleException("Transición de estado no válida. El pedido debe pasar por la etapa de preparación.");
-        }
-        pedido.setEstado(nuevoEstado);
+    }
+
+    private PedidoResponseDTO guardarEstado(Pedido pedido, EstadoPedido estado) {
+        pedido.setEstado(estado);
         Pedido guardado = pedidoRepository.saveAndFlush(pedido);
-        notificaciones.enviar(pedido.getCliente().getId(), "Pedido #" + id + ": " + nuevoEstado);
+        notificaciones.enviar(pedido.getCliente().getId(), "Pedido #" + pedido.getId() + ": " + estado);
         return pedidoMapper.toResponse(guardado);
     }
 
@@ -149,13 +225,28 @@ public class PedidoService {
             throw new ResourceNotFoundException("Pedido no encontrado.");
         }
         if (pedido.getEstado() == EstadoPedido.CANCELADO) return;
-        if (pedido.getEstado() != EstadoPedido.PENDIENTE || pagos.estaPagado(id)) {
+        validarCancelacionPropia(pedido);
+        cancelar(pedido);
+    }
+
+    @Transactional(readOnly = true)
+    public PedidoResponseDTO prepararCancelacionPropia(Long id) {
+        var cliente = currentUser.get();
+        var pedido = pedidoRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Pedido no encontrado."));
+        if (cliente.getRol() != Rol.CLIENTE || !Objects.equals(pedido.getCliente().getId(), cliente.getId())) {
+            throw new ResourceNotFoundException("Pedido no encontrado.");
+        }
+        validarCancelacionPropia(pedido);
+        return pedidoMapper.toResponse(pedido);
+    }
+
+    private void validarCancelacionPropia(Pedido pedido) {
+        if (pedido.getEstado() != EstadoPedido.PENDIENTE || pagos.estaPagado(pedido.getId())) {
             throw new BusinessRuleException("Solo puedes cancelar un pedido pendiente y no pagado.");
         }
         if (pedido.getLimiteCancelacion() == null || !LocalDateTime.now(clock).isBefore(pedido.getLimiteCancelacion())) {
             throw new BusinessRuleException("El plazo para cancelar este pedido ha vencido.");
         }
-        cancelar(pedido);
     }
 
     private void cancelar(Pedido pedido) {
@@ -219,7 +310,7 @@ public class PedidoService {
         }
         pedido.getDetalles().clear();
         pedido.getDetalles().addAll(nuevos);
-        pedido.setTotal(total);
+        pedido.setTotal(pedido.getTarifaDelivery() == null ? total : total.add(pedido.getTarifaDelivery()));
     }
 
 }

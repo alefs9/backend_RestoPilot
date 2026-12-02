@@ -16,8 +16,18 @@ public interface PedidoRepository extends JpaRepository<Pedido, Long> {
     @Query("select p from Pedido p where p.id = :id")
     java.util.Optional<Pedido> findByIdForUpdate(@Param("id") Long id);
 
+    @Query("select p.id from Pedido p where p.restaurante.id = :local and p.estado in :estados and p.fechaCreacion <= :limite order by p.id")
+    List<Long> casosDemorados(Long local, List<EstadoPedido> estados, java.time.LocalDateTime limite);
+
     // US07: Permite al cliente consultar su historial de pedidos
     Page<Pedido> findByClienteId(Long clienteId, Pageable pageable);
+
+    Page<Pedido> findByRestauranteIdAndEstadoInAndFechaCreacionBetween(Long restauranteId, List<EstadoPedido> estados,
+            java.time.LocalDateTime desde, java.time.LocalDateTime hasta, Pageable pageable);
+
+    Page<Pedido> findByRestauranteIdAndEstadoIn(Long restauranteId, List<EstadoPedido> estados, Pageable pageable);
+
+    Page<Pedido> findByClienteIdAndEstadoIn(Long clienteId, List<EstadoPedido> estados, Pageable pageable);
 
     @Query("select distinct p from Pedido p join fetch p.restaurante join fetch p.cliente " +
             "left join fetch p.mesa left join fetch p.detalles d left join fetch d.plato where p.id in :ids")

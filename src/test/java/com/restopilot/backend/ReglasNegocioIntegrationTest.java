@@ -63,6 +63,8 @@ class ReglasNegocioIntegrationTest {
         }
     }
     @Autowired PedidoService pedidos;
+    @Autowired com.restopilot.backend.modules.pedidos.service.CotizarDeliveryService delivery;
+    @Autowired com.restopilot.backend.modules.pedidos.repository.CoberturaDeliveryRepository coberturas;
     @Autowired PagoService pagos;
     @Autowired ReservaService reservas;
     @Autowired PlatoService catalogo;
@@ -70,14 +72,17 @@ class ReglasNegocioIntegrationTest {
     @Autowired PedidoRepository pedidoRepository;
     @Autowired PagoRepository pagoRepository;
     @Autowired ReservaRepository reservaRepository;
+    @Autowired com.restopilot.backend.modules.reservas.repository.BloqueoReservaRepository bloqueos;
     @Autowired RestauranteRepository restauranteRepository;
     @Autowired UsuarioRepository usuarioRepository;
     @Autowired CategoriaRepository categoriaRepository;
     @Autowired PlatoRepository platoRepository;
     @Autowired MesaRepository mesaRepository;
     @Autowired NotificacionRepository notificaciones;
+    @Autowired com.restopilot.backend.modules.notificaciones.service.AvisosOperativosService avisos;
     @Autowired JwtService jwt;
     @Autowired MockMvc mvc;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
     Restaurante restaurante, otroRestaurante;
     Usuario cliente, otroCliente, admin, otroAdmin;
     Categoria categoria;
@@ -203,6 +208,46 @@ class ReglasNegocioIntegrationTest {
         assertTrue(pagoRepository.findByPedidoId(id).isPresent());
         assertEquals(0, reportes.generarReportePagos(fecha, fecha).estadoPagos().pagosPendientes());
     }
+    @Test void deliverySumaLaTarifaConfirmadaYRechazaCotizacionObsoleta() {
+        restaurante.setAceptaDelivery(true);
+        restauranteRepository.saveAndFlush(restaurante);
+        var cobertura = coberturas.saveAndFlush(new com.restopilot.backend.modules.pedidos.entity.CoberturaDelivery(
+                restaurante.getId(), "santiago de surco", new BigDecimal("7.50")));
+
+        var envio = delivery.cotizar(restaurante.getId(), "Av. Benavides 123", "Santiago de Surco");
+        var solicitud = new PedidoRequestDTO(restaurante.getId(), TipoEntrega.DELIVERY, null, envio.destino(),
+                List.of(new DetallePedidoRequestDTO(plato.getId(), 2, null)));
+        var precios = java.util.Map.of(plato.getId(), new BigDecimal("20.00"));
+        var creado = pedidos.crearPedido(solicitud, precios, envio);
+        assertEquals(new BigDecimal("47.50"), creado.total());
+        assertEquals(new BigDecimal("47.50"), pagoRepository.findByPedidoId(creado.id()).orElseThrow().getMonto());
+        coberturas.delete(cobertura);
+        coberturas.flush();
+        assertThrows(BusinessRuleException.class, () -> pedidos.crearPedido(solicitud, precios, envio));
+    }
+
+    @Test void reglaDeDemoraNotificaUnaVezYDesactivarDetieneLaRegla() {
+        Long id = crearPedido();
+        jdbc.update("update pedidos set fecha_creacion = ? where id = ?", fecha.atTime(11, 30), id);
+        autenticar(admin);
+
+        var tipo = com.restopilot.backend.modules.notificaciones.entity.ReglaAvisoOperativo.Tipo.PEDIDO_DEMORADO;
+        var regla = avisos.configurar(restaurante.getId(), tipo, 20);
+        assertTrue(regla.activa());
+        assertEquals(List.of(id), regla.casos());
+        avisos.actualizarCampana(restaurante.getId(), admin.getId());
+        avisos.actualizarCampana(restaurante.getId(), admin.getId());
+        avisos.configurar(restaurante.getId(), tipo, 25);
+        avisos.actualizarCampana(restaurante.getId(), admin.getId());
+
+        var emitidas = notificaciones.findByUsuarioIdOrderByFechaCreacionDesc(admin.getId(), PageRequest.of(0, 20));
+        assertEquals(1, emitidas.getTotalElements());
+        assertTrue(emitidas.getContent().getFirst().getMensaje().contains("Pedido #" + id));
+        assertFalse(avisos.configurar(restaurante.getId(), tipo, null).activa());
+        autenticar(otroAdmin);
+        assertThrows(org.springframework.security.access.AccessDeniedException.class, () -> avisos.consultar(restaurante.getId()));
+    }
+
     @Test void disponibilidadFiltraCapacidadYDetectaSolapamientos() {
         reservar(LocalTime.of(15, 0), LocalTime.of(16, 0));
         assertFalse(reservas.consultarDisponibilidad(restaurante.getId(), fecha, LocalTime.of(15, 30), LocalTime.of(16, 30), 2).getFirst().disponible());
@@ -210,6 +255,37 @@ class ReglasNegocioIntegrationTest {
         assertTrue(reservas.consultarDisponibilidad(restaurante.getId(), fecha, LocalTime.of(16, 0), LocalTime.of(17, 0), 5).isEmpty());
         assertThrows(BusinessRuleException.class, () -> reservar(LocalTime.of(15, 30), LocalTime.of(16, 30)));
     }
+    @Test void bloqueoConservaReservaExistenteYExcluyeNuevasReservas() {
+        var inicial = reservar(LocalTime.of(15, 0), LocalTime.of(16, 0));
+        var bloqueo = new com.restopilot.backend.modules.reservas.entity.BloqueoReserva(
+                restaurante.getId(), mesa.getId(), fecha, LocalTime.of(15, 0), LocalTime.of(17, 0));
+        bloqueos.saveAndFlush(bloqueo);
+
+        assertEquals(EstadoReserva.PENDIENTE, reservaRepository.findById(inicial.getId()).orElseThrow().getEstado());
+        assertFalse(reservas.consultarHorariosDisponibles(restaurante.getId(), fecha, 2, 60).contains(LocalTime.of(16, 0)));
+        assertFalse(reservas.consultarDisponibilidad(restaurante.getId(), fecha, LocalTime.of(16, 0),
+                LocalTime.of(17, 0), 2).getFirst().disponible());
+        assertThrows(BusinessRuleException.class, () -> reservar(LocalTime.of(16, 0), LocalTime.of(17, 0)));
+    }
+
+    @Test void bloqueoPorZonaConservaDisponibilidadEnElRestoDelSalon() {
+        mesa.setZona("terraza");
+        mesaRepository.saveAndFlush(mesa);
+        var interior = mesaRepository.save(Mesa.builder().restaurante(restaurante).numero(2).capacidad(4)
+                .zona("interior").coordenadaX(10.0).coordenadaY(10.0).activo(true).build());
+        var desde = LocalTime.of(15, 0);
+        var hasta = LocalTime.of(16, 0);
+        bloqueos.saveAndFlush(new com.restopilot.backend.modules.reservas.entity.BloqueoReserva(
+                restaurante.getId(), null, "terraza", fecha, desde, hasta));
+
+        var disponibles = reservas.consultarDisponibilidad(restaurante.getId(), fecha, desde, hasta, 2);
+        assertEquals(List.of(interior.getId()), disponibles.stream().filter(item -> item.disponible())
+                .map(item -> item.mesaId()).toList());
+        assertTrue(reservas.consultarHorariosDisponibles(restaurante.getId(), fecha, 2, 60).contains(desde));
+        reservas.registrarReserva(new ReservaRequestDTO(interior.getId(), restaurante.getId(), fecha, desde, hasta, 2, null));
+        assertThrows(BusinessRuleException.class, () -> reservar(desde, hasta));
+    }
+
     @Test void confirmaReservaSoloUnaVezYNotifica() {
         Reserva r = reservar(LocalTime.of(15, 0), LocalTime.of(16, 0)); autenticar(admin);
         reservas.procesarReserva(r.getId(), new ProcesarReservaRequestDTO(EstadoReserva.CONFIRMADA, null));

@@ -86,11 +86,31 @@ public class PlatoService {
 
     @Transactional
     public PlatoResponseDTO cambiarDisponibilidad(Long id, Boolean disponible) {
-        Plato plato = platoRepository.findById(id)
+        Plato plato = platoRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new PlatoNotFoundException(id));
         acceso.exigirGestion(plato.getRestauranteId());
         plato.cambiarDisponibilidad(disponible);
         return platoMapper.toDto(platoRepository.save(plato));
+    }
+
+    public record ResultadoDisponibilidad(Long id, PlatoResponseDTO plato, String resultado) {}
+
+    @Transactional
+    public List<ResultadoDisponibilidad> cambiarDisponibilidadAsistente(Long restauranteId, List<Long> ids, boolean disponible) {
+        acceso.exigirGestion(restauranteId);
+        var resultados = new java.util.ArrayList<ResultadoDisponibilidad>();
+        for (Long id : ids.stream().distinct().sorted().toList()) {
+            var plato = platoRepository.findByIdForUpdate(id).orElse(null);
+            if (plato == null || !restauranteId.equals(plato.getRestauranteId())) {
+                resultados.add(new ResultadoDisponibilidad(id, null, "No disponible en este restaurante."));
+            } else if (java.util.Objects.equals(plato.getDisponible(), disponible)) {
+                resultados.add(new ResultadoDisponibilidad(id, platoMapper.toDto(plato), "Ya tenía ese estado."));
+            } else {
+                plato.cambiarDisponibilidad(disponible);
+                resultados.add(new ResultadoDisponibilidad(id, platoMapper.toDto(platoRepository.save(plato)), "Actualizado."));
+            }
+        }
+        return List.copyOf(resultados);
     }
 
     @Transactional
