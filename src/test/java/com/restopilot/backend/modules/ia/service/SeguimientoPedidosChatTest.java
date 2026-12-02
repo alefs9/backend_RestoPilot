@@ -15,6 +15,22 @@ import static org.mockito.Mockito.*;
 
 class SeguimientoPedidosChatTest {
     @Test
+    void preparaElPedidoDictadoConNumeroYPuntuacion() {
+        var pedidos = mock(PedidoService.class);
+        var flujo = new SeguimientoPedidosChat(pedidos, mock(ConversacionesAgente.class));
+        var pedido = pedido(48L);
+        when(pedidos.getById(48L)).thenReturn(pedido);
+        when(pedidos.prepararCancelacionPropia(48L)).thenReturn(pedido);
+
+        var consulta = flujo.consultar("¿Cuál es el estado de mi pedido número 48?", null);
+        assertEquals(48L, consulta.respuesta().pedidoId());
+        var solicitud = flujo.consultar("Quiero cancelar mi pedido número 48.", null);
+        assertEquals(48L, solicitud.confirmarPedido());
+        verify(pedidos, never()).getMisPedidosActivos(any());
+        verify(pedidos, never()).cancelarPedidoPropio(any());
+    }
+
+    @Test
     void eligeEntrePedidosActivosYResumeSinEjecutarLaCancelacion() {
         var pedidos = mock(PedidoService.class);
         var chats = mock(ConversacionesAgente.class);
