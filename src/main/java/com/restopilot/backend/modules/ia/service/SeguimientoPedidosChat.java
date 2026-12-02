@@ -22,9 +22,14 @@ import org.springframework.stereotype.Service;
 @Service
 @RequiredArgsConstructor
 class SeguimientoPedidosChat {
-    private static final Pattern PEDIDO_NUMERO = Pattern.compile("\\bpedido\\s+#?(\\d{1,19})\\b");
+    private static final String NUMERO = "\\s+(?:(?:numero|nro\\.?)\\s+)?#?\\s*(\\d{1,19})";
+    private static final Pattern PEDIDO_NUMERO = Pattern.compile("\\bpedido" + NUMERO + "\\b");
+    private static final Pattern CANCELACION = Pattern.compile(
+            "^(?:(?:quiero|quisiera|puedes) )?(?:confirmar )?(?:cancela|cancelar) (?:mi |el )?"
+                    + "(?:ultimo )?pedido(?:" + NUMERO + ")?[. !?]*$");
     private static final Pattern ESTADO = Pattern.compile(
-            "^(como va|como esta|donde va|cual es el estado de|dime el estado de|ver|muestrame) (mi |el )?(ultimo )?pedido(?: #?\\d{1,19})?[?!. ]*$");
+            "^(como va|como esta|donde va|cual es el estado de|dime el estado de|ver|muestrame) "
+                    + "(?:mi |el )?(?:ultimo )?pedido(?:" + NUMERO + ")?[?!. ]*$");
     private final PedidoService pedidos;
     private final ConversacionesAgente conversaciones;
 
@@ -33,7 +38,7 @@ class SeguimientoPedidosChat {
     Turno consultar(String mensaje, UUID chat) {
         String texto = Normalizer.normalize(mensaje, Normalizer.Form.NFD)
                 .replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT).strip().replaceFirst("^¿", "");
-        boolean cancelar = texto.matches("^(quiero )?(confirmar )?(cancela|cancelar) (mi |el )?(ultimo )?pedido( #?\\d{1,19})?[. !?]*$")
+        boolean cancelar = CANCELACION.matcher(texto).matches()
                 || texto.matches("^cancelalo[. !?]*$");
         boolean seguimiento = ESTADO.matcher(texto).matches()
                 || texto.matches("^(ya esta listo|que estado tiene|ya llego)[. !?]*$");
@@ -77,7 +82,8 @@ class SeguimientoPedidosChat {
             var productos = pedido.detalles().stream()
                     .map(item -> item.cantidad() + " × " + item.nombrePlatoSnapshot()).toList();
             String resumen = "Cancelar pedido #" + elegido + " de " + pedido.restauranteNombre() + ". "
-                    + String.join(", ", productos) + ". Total S/ " + pedido.total() + ". Estado " + estado(pedido) + ".";
+                    + String.join(", ", productos) + ". Total S/ " + pedido.total() + ". Estado " + estado(pedido) + ". "
+                    + "Para cancelar el pedido, pulsa Confirmar cancelación o di «confirmo» cuando el asistente termine de hablar.";
             return new Turno(respuesta(pedido, resumen, false), elegido);
         } catch (ResourceNotFoundException | NumberFormatException error) {
             return turno(Estado.NO_DATA, "No encontré ese pedido en tu historial.");
