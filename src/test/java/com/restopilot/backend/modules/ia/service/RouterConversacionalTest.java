@@ -125,6 +125,40 @@ class RouterConversacionalTest {
     }
 
     @Test
+    void recomendacionesGeneralesUsanSoloPlatosDisponiblesDelLocalTrasCambiarlo() {
+        var central = new RestauranteResponseDTO(1L, "Central", null, true, true, true, false, null, null);
+        var demo = new RestauranteResponseDTO(2L, "Otro Local Demo", null, true, true, true, false, null, null);
+        when(restaurantes.listar()).thenReturn(List.of(central, demo));
+        when(restaurantes.consultar(2L)).thenReturn(demo);
+        var local = new PlatoResponseDTO();
+        local.setId(21L);
+        local.setRestauranteId(2L);
+        local.setNombre("Tallarines");
+        local.setDisponible(true);
+        var ajeno = new PlatoResponseDTO();
+        ajeno.setId(11L);
+        ajeno.setRestauranteId(1L);
+        ajeno.setNombre("Ceviche");
+        ajeno.setDisponible(true);
+        when(platos.listar(2L, null)).thenReturn(List.of(ajeno, local));
+
+        var router = router(new AgenteClienteService(beans.getBeanProvider(ChatModel.class),
+                null, null, restaurantes, platos, null));
+        var ambito = new ConversacionesAgente.Ambito(3L, "CLIENTE", null);
+        router.enviar(ambito, null, "Escoge Central", null);
+        var opciones = router.enviar(ambito, id, "Quiero otro restaurante", null);
+        assertEquals(List.of(1L, 2L), opciones.respuesta().restaurantes().stream()
+                .map(ChatIAResponseDTO.OpcionRestaurante::id).toList());
+        router.enviar(ambito, id, "Escoge Otro Local Demo", null);
+        var consejo = router.enviar(ambito, id, "¿Qué platos me recomiendas?", null);
+
+        assertEquals(2L, consejo.restauranteId());
+        assertTrue(consejo.respuesta().mensaje().contains("Otro Local Demo"));
+        assertEquals(List.of(21L), consejo.respuesta().platos().stream().map(ChatIAResponseDTO.PlatoChat::id).toList());
+        verifyNoInteractions(modelo);
+    }
+
+    @Test
     void recomiendaDesdeLaCartaYElegirPorNumeroMantieneElContexto() {
         var central = new RestauranteResponseDTO(1L, "RestoPilot Central", null, true, true, true, false, null, null);
         var demo = new RestauranteResponseDTO(2L, "Chifa Demo", null, true, true, true, false, null, null);
@@ -381,8 +415,12 @@ class RouterConversacionalTest {
     }
 
     private RouterConversacional router() {
+        return router(mock(AgenteClienteService.class));
+    }
+
+    private RouterConversacional router(AgenteClienteService cliente) {
         return new RouterConversacional(beans.getBeanProvider(ChatModel.class), chats, reservas, platos,
-                restaurantes, mock(AgenteClienteService.class), mock(AgenteIAService.class), mock(SeguimientoPedidosChat.class), mock(SeguimientoReservasChat.class), mock(OperarPedidosChat.class), mock(OperarReservasChat.class), mock(OperarCartaChat.class), mock(OperarPagosChat.class), mock(ResumenTurnoChat.class), mock(CarritoConversacional.class), mock(CompararPeriodosChat.class), mock(BloquearHorariosChat.class), mock(AvisosOperativosChat.class));
+                restaurantes, cliente, mock(AgenteIAService.class), mock(SeguimientoPedidosChat.class), mock(SeguimientoReservasChat.class), mock(OperarPedidosChat.class), mock(OperarReservasChat.class), mock(OperarCartaChat.class), mock(OperarPagosChat.class), mock(ResumenTurnoChat.class), mock(CarritoConversacional.class), mock(CompararPeriodosChat.class), mock(BloquearHorariosChat.class), mock(AvisosOperativosChat.class));
     }
 
     private void interpretar(String primero, String segundo) {

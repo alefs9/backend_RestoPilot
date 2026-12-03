@@ -7,6 +7,7 @@ import com.restopilot.backend.modules.ia.dto.ChatIAResponseDTO;
 import com.restopilot.backend.modules.ia.dto.ChatIAResponseDTO.Estado;
 import com.restopilot.backend.modules.pedidos.entity.EstadoPedido;
 import com.restopilot.backend.modules.pedidos.service.PedidoService;
+import com.restopilot.backend.modules.restaurante.dto.RestauranteResponseDTO;
 import com.restopilot.backend.modules.restaurante.service.ConsultaRestauranteService;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -143,6 +144,31 @@ final class HerramientasCliente {
         var tarjetas = coincidencias.stream().limit(LIMITE_PLATOS)
                 .map(plato -> tarjetaCarta(plato, null)).toList();
         return new ChatIAResponseDTO(Estado.ANSWER, detalles + aviso, null, null, null, null, null, null, tarjetas);
+    }
+
+    ChatIAResponseDTO recomendarCarta() {
+        final RestauranteResponseDTO local;
+        try {
+            local = restaurantes.consultar(restauranteId);
+            if (!local.activo()) return restauranteNoDisponible();
+        } catch (ResourceNotFoundException ex) {
+            return restauranteNoDisponible();
+        }
+        var sugerencias = platos.listar(restauranteId, null).stream()
+                .filter(plato -> restauranteId.equals(plato.getRestauranteId()))
+                .filter(plato -> Boolean.TRUE.equals(plato.getDisponible()))
+                .sorted(Comparator.comparing(PlatoResponseDTO::getNombre, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(PlatoResponseDTO::getId))
+                .limit(3)
+                .map(plato -> tarjetaCarta(plato, null)).toList();
+        if (sugerencias.isEmpty()) {
+            return new ChatIAResponseDTO(Estado.NO_DATA, "No encontré platos disponibles en " + local.nombre() + ".");
+        }
+        return new ChatIAResponseDTO(Estado.ANSWER,
+                "Estas son algunas opciones disponibles en " + local.nombre() + ": "
+                + sugerencias.stream().map(ChatIAResponseDTO.PlatoChat::nombre).collect(Collectors.joining(", "))
+                + ". Si buscas algo vegano o tienes una restricción alimentaria, dímelo y reviso la carta.",
+                null, null, null, null, null, null, sugerencias);
     }
 
     static ChatIAResponseDTO.PlatoChat tarjetaCarta(PlatoResponseDTO plato, String motivo) {

@@ -299,8 +299,13 @@ public class RouterConversacional {
                         null, null, "carta", null, null, null, null, null, List.of());
                 return registrar(ambito, estado, mensaje, new Preparacion(borrador, opciones, null), borrador != null);
             }
+            var listado = cliente.consultaListado(mensaje);
+            if (listado != null) {
+                return registrar(ambito, estado, mensaje, new Preparacion(null, listado, null), false, restauranteSeleccionado);
+            }
             var carritoAnterior = anterior == null ? null : anterior.carrito();
-            var compra = carrito.consultar(texto, mensaje, restauranteSeleccionado, id, carritoAnterior);
+            var compra = RECOMENDAR_CARTA.matcher(texto).matches() ? null
+                    : carrito.consultar(texto, mensaje, restauranteSeleccionado, id, carritoAnterior);
             if (compra != null) {
                 if (compra.borrador() != null && anterior != null && carritoAnterior == null) {
                     return otraAccion(ambito, estado, mensaje);
@@ -320,7 +325,7 @@ public class RouterConversacional {
                     return registrar(ambito, estado, mensaje, new Preparacion(null, carta, null), true, restauranteSeleccionado);
                 }
                 boolean esperaLocal = anterior == null && restauranteSeleccionado == null
-                        && carta.restaurantes() != null && !carta.restaurantes().isEmpty() && CONSULTAR_CARTA.matcher(consultaCarta).matches();
+                        && carta.restaurantes() != null && !carta.restaurantes().isEmpty() && (CONSULTAR_CARTA.matcher(consultaCarta).matches() || RECOMENDAR_CARTA.matcher(consultaCarta).matches());
                 var borrador = esperaLocal ? new Borrador(Tipo.CONSULTA_CARTA, null, null, consultaCarta,
                         null, null, null, null, null, List.of()) : null;
                 return registrar(ambito, estado, mensaje, new Preparacion(borrador, carta, null), esperaLocal, restauranteSeleccionado);
@@ -364,10 +369,6 @@ public class RouterConversacional {
             var recomendaciones = recomendarRestaurantes(mensaje, id);
             if (recomendaciones != null) {
                 return registrar(ambito, estado, mensaje, new Preparacion(null, recomendaciones, null), false, restauranteSeleccionado);
-            }
-            var listado = cliente.consultaListado(mensaje);
-            if (listado != null) {
-                return registrar(ambito, estado, mensaje, new Preparacion(null, listado, null), false, restauranteSeleccionado);
             }
         }
         if (ambito.rol().equals("CLIENTE") && normalizar(mensaje)
@@ -831,6 +832,10 @@ public class RouterConversacional {
     private static final java.util.regex.Pattern CONSULTAR_CARTA = java.util.regex.Pattern.compile(
             "^(?:muestra |muestrame |ver |quiero ver )?(?:la )?(?:carta|menu)(?: de (.+))?$");
 
+    private static final java.util.regex.Pattern RECOMENDAR_CARTA = java.util.regex.Pattern.compile(
+            "^(?:que platos? (?:me )?recomiendas?|(?:me )?recomiendas? (?:algun |un )?platos?|"
+            + "recomiendame (?:algun |un )?platos?|recomendaciones? de platos?)$");
+
     private ChatIAResponseDTO consultarCartaCliente(String texto, UUID chat, Long restaurante) {
         var ordinal = java.util.regex.Pattern.compile("^(?:y )?(?:el )?(primero|segundo|tercero) (?:que lleva|que contiene|ingredientes|alergenos)$")
                 .matcher(texto);
@@ -839,9 +844,11 @@ public class RouterConversacional {
         boolean lista = carta.matches();
         boolean detalle = porId.matches();
         boolean referencia = ordinal.matches();
-        if (!lista && !detalle && !referencia) return null;
+        boolean recomendar = RECOMENDAR_CARTA.matcher(texto).matches();
+        if (!lista && !detalle && !referencia && !recomendar) return null;
         if (restaurante == null) return cliente.consultaListado("Quiero elegir un restaurante");
         var herramientas = new HerramientasCliente(restaurantes, platos, restaurante, null);
+        if (recomendar) return herramientas.recomendarCarta();
         if (lista) return herramientas.carta(carta.group(1));
         Long platoId;
         if (detalle) {

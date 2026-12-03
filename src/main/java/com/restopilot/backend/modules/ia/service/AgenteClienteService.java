@@ -172,7 +172,8 @@ public class AgenteClienteService {
     ChatIAResponseDTO consultaListado(String mensaje) {
         String consulta = Normalizer.normalize(mensaje, Normalizer.Form.NFD)
                 .replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT).strip();
-        if (consulta.matches("(escoge|elige|elige un|escoge un|selecciona|selecciona un) restaurante[?!. ]*")
+        if (consulta.matches("¿?(?:(?:quiero|quisiera) (?:elegir |ver )?otro restaurante|(?:quiero |quisiera )?cambiar (?:de |el )?restaurante)[?!. ]*")
+                || consulta.matches("(escoge|elige|elige un|escoge un|selecciona|selecciona un) restaurante[?!. ]*")
                 || consulta.matches("(?s).*(quiero|quisiera) (buscar|elegir|escoger|seleccionar) (un |el )?restaurante[?!. ]*")
                 || consulta.matches("(?s).*(que|cuales) restaurantes (hay( disponibles| abiertos( ahora)?)?|estan disponibles|estan abiertos( ahora)?|puedo elegir)[?!. ]*")
                 || consulta.matches("(?:quiero )?(?:ver|muestra|muestrame) todos los restaurantes[?!. ]*")
