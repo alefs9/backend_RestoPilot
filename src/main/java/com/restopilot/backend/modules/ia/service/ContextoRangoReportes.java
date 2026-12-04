@@ -2,8 +2,11 @@ package com.restopilot.backend.modules.ia.service;
 
 import com.restopilot.backend.modules.reportes.dto.TipoReporte;
 import java.text.Normalizer;
+import java.time.DateTimeException;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -25,6 +28,21 @@ final class ContextoRangoReportes {
                     + "\\b(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\\b|"
                     + "\\b\\d{1,2}\\s*(?:/|-)\\s*\\d{1,2}(?:\\s*(?:/|-)\\s*\\d{2,4})?\\b");
 
+    private static final List<String> MESES = List.of("enero", "febrero", "marzo", "abril", "mayo", "junio",
+            "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre");
+    private static final String MES = "(" + String.join("|", MESES) + ")";
+    private static final String PREFIJO = "^¿?\\s*(?:(?:y|ahora)\\s+)?";
+    private static final String SUFIJO = "[.!?]*$";
+
+    private static final Pattern MESES_COMPLETOS = Pattern.compile(PREFIJO
+            + "(?:(?:de|desde|en) )?" + MES + "(?: (?:de )?(\\d{4}))?"
+            + "(?: (?:a|hasta) " + MES + ")?(?: (?:de )?(\\d{4}))?" + SUFIJO);
+    private static final Pattern DIAS_DEL_MES = Pattern.compile(PREFIJO
+            + "del (\\d{1,2})(?: de " + MES + "(?: de (\\d{4}))?)?"
+            + " al (\\d{1,2}) de " + MES + " de (\\d{4})" + SUFIJO);
+    private static final Pattern FECHAS_ISO = Pattern.compile(PREFIJO
+            + "(?:del? |desde )?(\\d{4}-\\d{2}-\\d{2}) (?:al?|hasta) (\\d{4}-\\d{2}-\\d{2})" + SUFIJO);
+
     private static final DateTimeFormatter DIA_MES = DateTimeFormatter.ofPattern("d 'de' MMMM", new Locale("es", "PE"));
     private static final DateTimeFormatter DIA_MES_ANIO = DateTimeFormatter.ofPattern("d 'de' MMMM 'de' yyyy", new Locale("es", "PE"));
 
@@ -37,6 +55,49 @@ final class ContextoRangoReportes {
 
     static boolean contieneRangoExplicito(String mensaje) {
         return mensaje != null && EXPLICITO.matcher(normalizar(mensaje)).find();
+    }
+
+    static boolean soloPeriodo(String mensaje) {
+        String texto = periodoNormalizado(mensaje);
+        return MESES_COMPLETOS.matcher(texto).matches() || DIAS_DEL_MES.matcher(texto).matches()
+                || FECHAS_ISO.matcher(texto).matches();
+    }
+
+    static RangoReporte leerPeriodo(String mensaje) {
+        String texto = periodoNormalizado(mensaje);
+        var meses = MESES_COMPLETOS.matcher(texto);
+        var dias = DIAS_DEL_MES.matcher(texto);
+        var iso = FECHAS_ISO.matcher(texto);
+        try {
+            if (meses.matches()) {
+                String anioInicio = meses.group(2) == null ? meses.group(4) : meses.group(2);
+                String anioFin = meses.group(4) == null ? anioInicio : meses.group(4);
+                if (anioInicio == null) return null;
+                String mesFin = meses.group(3) == null ? meses.group(1) : meses.group(3);
+                var inicio = YearMonth.of(Integer.parseInt(anioInicio), MESES.indexOf(meses.group(1)) + 1);
+                var fin = YearMonth.of(Integer.parseInt(anioFin), MESES.indexOf(mesFin) + 1);
+                return new RangoReporte(inicio.atDay(1), fin.atEndOfMonth());
+            }
+            if (dias.matches()) {
+                int anioFin = Integer.parseInt(dias.group(6));
+                int anioInicio = dias.group(3) == null ? anioFin : Integer.parseInt(dias.group(3));
+                String mesInicio = dias.group(2) == null ? dias.group(5) : dias.group(2);
+                var inicio = YearMonth.of(anioInicio, MESES.indexOf(mesInicio) + 1);
+                var fin = YearMonth.of(anioFin, MESES.indexOf(dias.group(5)) + 1);
+                return new RangoReporte(inicio.atDay(Integer.parseInt(dias.group(1))),
+                        fin.atDay(Integer.parseInt(dias.group(4))));
+            }
+            if (iso.matches()) {
+                return new RangoReporte(LocalDate.parse(iso.group(1)), LocalDate.parse(iso.group(2)));
+            }
+        } catch (DateTimeException error) {
+            return null;
+        }
+        return null;
+    }
+
+    private static String periodoNormalizado(String mensaje) {
+        return mensaje == null ? "" : normalizar(mensaje).replace("setiembre", "septiembre").replaceAll("\\s+", " ");
     }
 
     static TipoReporte detectarTipo(String mensaje) {

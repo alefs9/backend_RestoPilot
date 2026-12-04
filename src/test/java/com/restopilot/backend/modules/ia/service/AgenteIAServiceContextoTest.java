@@ -84,6 +84,42 @@ class AgenteIAServiceContextoTest {
     }
 
     @Test
+    void cambiaElPeriodoParaCadaIndicadorSinVolverAInterpretarLaMetrica() {
+        var inicio = LocalDate.of(2026, 3, 1);
+        var fin = LocalDate.of(2026, 10, 31);
+        for (var tipo : List.of(TipoReporte.PLATOS, TipoReporte.PAGOS, TipoReporte.ATENCIONES, TipoReporte.DEMANDA)) {
+            when(reportes.generarReporte(inicio, fin, tipo)).thenReturn(reportePlatos());
+            var anterior = new RangoReporte(INICIO, FIN, tipo);
+            var respuesta = servicio().responderAdministrativo("y de marzo a octubre de 2026", RESTAURANTE, anterior);
+            assertEquals(tipo, respuesta.datos().tipo());
+            assertEquals(inicio, respuesta.datos().fechaInicio());
+            assertEquals(fin, respuesta.datos().fechaFin());
+            assertTrue(respuesta.mensaje().contains("2026-03-01 a 2026-10-31"));
+            verify(reportes).generarReporte(inicio, fin, tipo);
+        }
+        verifyNoInteractions(modelo);
+    }
+
+    @Test
+    void noUsaElRangoAnteriorSiElNuevoEsInvalido() {
+        var anterior = new RangoReporte(INICIO, FIN, TipoReporte.PLATOS);
+        for (String mensaje : List.of("y de octubre a marzo de 2026", "del 1 al 31 de abril de 2026", "y de marzo a octubre")) {
+            assertEquals(Estado.CLARIFICATION_REQUIRED,
+                    servicio().responderAdministrativo(mensaje, RESTAURANTE, anterior).estado());
+        }
+        verifyNoInteractions(modelo, reportes);
+    }
+
+    @Test
+    void unaMetricaExplicitaTienePrioridadSobreLaAnterior() {
+        when(reportes.generarReporte(INICIO, FIN, TipoReporte.PLATOS)).thenReturn(reportePlatos());
+        var anterior = new RangoReporte(INICIO, FIN, TipoReporte.ATENCIONES);
+        var respuesta = servicio().responderAdministrativo("Platos para el mismo rango", RESTAURANTE, anterior);
+        assertEquals(TipoReporte.PLATOS, respuesta.datos().tipo());
+        verifyNoInteractions(modelo);
+    }
+
+    @Test
     void inyectaElRangoAnteriorEnElPromptCuandoNoPuedeResolverLaMetrica() {
         AtomicReference<Prompt> capturado = new AtomicReference<>();
         when(modelo.call(any(Prompt.class))).thenAnswer(invocation -> {
