@@ -461,6 +461,24 @@ class RouterConversacionalTest {
                 "Ahora muéstrame los platos más vendidos para el mismo rango", 1L, rango);
     }
 
+    @Test
+    void enviaAlReporteElSeguimientoQueSoloCambiaLasFechas() {
+        var rango = new RangoReporte(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31), TipoReporte.PLATOS);
+        estado = new ConversacionesAgente.Estado(new ConversacionesAgente.Resumen(id, "Chat", OffsetDateTime.now()),
+                null, null, null, 0, 1L);
+        when(chats.ultimoReporte(any(), eq(id))).thenReturn(rango);
+        var respuesta = new ChatIAResponseDTO(ChatIAResponseDTO.Estado.ANSWER, "Platos del nuevo rango");
+        when(administrativo.responderAdministrativo("y de marzo a octubre de 2026", 1L, rango))
+                .thenReturn(respuesta);
+
+        var turno = router().enviar(new ConversacionesAgente.Ambito(3L, "DUENO", 1L), id,
+                "y de marzo a octubre de 2026", 1L);
+
+        assertEquals(id, turno.conversacionId());
+        assertEquals(respuesta, turno.respuesta());
+        verifyNoInteractions(modelo);
+    }
+
     private RouterConversacional router() {
         return router(mock(AgenteClienteService.class));
     }

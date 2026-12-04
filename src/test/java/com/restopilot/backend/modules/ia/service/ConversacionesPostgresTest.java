@@ -83,7 +83,7 @@ class ConversacionesPostgresTest {
             return chats.guardar(ambito, null, "Platos más vendidos", respuesta, null, null, false, 8765L);
         });
         try {
-            assertEquals(new RangoReporte(inicio, fin), chats.ultimoReporte(ambito, id));
+            assertEquals(new RangoReporte(inicio, fin, TipoReporte.PLATOS), chats.ultimoReporte(ambito, id));
             assertThrows(ResponseStatusException.class, () -> chats.ultimoReporte(otraCuenta, id));
             assertThrows(ResponseStatusException.class, () -> chats.ultimoReporte(otroRestaurante, id));
 
@@ -97,7 +97,7 @@ class ConversacionesPostgresTest {
                 var respuesta = new ChatIAResponseDTO(ChatIAResponseDTO.Estado.ANSWER, "Pagos del período.", datos);
                 chats.guardar(ambito, anterior, "Pagos del nuevo rango", respuesta, null, null, false, 8765L);
             });
-            assertEquals(new RangoReporte(nuevoInicio, nuevoFin), chats.ultimoReporte(ambito, id));
+            assertEquals(new RangoReporte(nuevoInicio, nuevoFin, TipoReporte.PAGOS), chats.ultimoReporte(ambito, id));
         } finally {
             chats.eliminar(ambito, id);
         }

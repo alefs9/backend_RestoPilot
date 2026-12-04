@@ -384,6 +384,14 @@ public class RouterConversacional {
             var respuesta = consultaCliente(mensaje, ambito.usuario(), restauranteSeleccionado);
             return registrar(ambito, estado, mensaje, new Preparacion(null, respuesta, null), false, restauranteSeleccionado);
         }
+        boolean soloPeriodo = ContextoRangoReportes.soloPeriodo(mensaje);
+        if (!ambito.rol().equals("CLIENTE") && id != null && anterior == null && soloPeriodo) {
+            var ultimoReporte = chats.ultimoReporte(ambito, id);
+            if (ultimoReporte != null && ultimoReporte.tipo() != null) {
+                var respuesta = administrativo.responderAdministrativo(mensaje, ambito.restaurante(), ultimoReporte);
+                return registrar(ambito, estado, mensaje, new Preparacion(null, respuesta, null), false, restauranteSeleccionado);
+            }
+        }
         var lectura = interpretarContinuacion(mensaje, anterior, id);
         if (lectura == null) lectura = interpretar(mensaje, anterior, ambito.rol());
         if (lectura == null) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "El asistente devolvió una respuesta vacía.");
@@ -395,7 +403,7 @@ public class RouterConversacional {
             var respuesta = ambito.rol().equals("CLIENTE")
                     ? consultaCliente(mensaje, ambito.usuario(), restauranteSeleccionado)
                     : administrativo.responderAdministrativo(mensaje, ambito.restaurante(),
-                            id == null ? null : chats.ultimoReporte(ambito, id));
+                            id == null || (anterior != null && soloPeriodo) ? null : chats.ultimoReporte(ambito, id));
             return registrar(ambito, estado, mensaje, new Preparacion(null, respuesta, null), false, restauranteSeleccionado);
         }
         if (tipo == Tipo.ABANDONAR) {
