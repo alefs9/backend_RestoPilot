@@ -64,6 +64,24 @@ public class ConversacionesAgente {
                 .map(ChatIAResponseDTO::comparacion).findFirst().orElse(null);
     }
 
+    /**
+     * Último rango inclusivo usado por un reporte válido de la conversación.
+     * La consulta previa de {@link #estado} garantiza el aislamiento por usuario,
+     * rol y restaurante antes de leer el historial.
+     */
+    public RangoReporte ultimoReporte(Ambito ambito, UUID id) {
+        estado(ambito, id, false);
+        return jdbc.query("SELECT contenido FROM " + MENSAJES
+                        + " WHERE conversacion_id = ? AND autor = 'asistente'"
+                        + " AND contenido::jsonb -> 'datos' ->> 'fechaInicio' IS NOT NULL"
+                        + " ORDER BY id DESC LIMIT 1",
+                (rs, row) -> leer(rs.getString(1), ChatIAResponseDTO.class), id).stream()
+                .map(ChatIAResponseDTO::datos)
+                .filter(datos -> datos != null && datos.fechaInicio() != null && datos.fechaFin() != null)
+                .map(datos -> new RangoReporte(datos.fechaInicio(), datos.fechaFin()))
+                .findFirst().orElse(null);
+    }
+
     List<ChatIAResponseDTO.OpcionRestaurante> ultimasOpciones(UUID id) {
         return ultimoMensaje(id).map(ChatIAResponseDTO::restaurantes).orElseGet(List::of);
     }
