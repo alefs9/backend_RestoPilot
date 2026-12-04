@@ -380,7 +380,7 @@ public class RouterConversacional {
                     : cliente.datosRestaurante("HORARIO", restauranteSeleccionado);
             return registrar(ambito, estado, mensaje, new Preparacion(null, respuesta, null), false, restauranteSeleccionado);
         }
-        if (ambito.rol().equals("CLIENTE") && anterior == null && esConsultaDirectaCliente(mensaje)) {
+        if (ambito.rol().equals("CLIENTE") && esConsultaDirectaCliente(mensaje)) {
             var respuesta = consultaCliente(mensaje, ambito.usuario(), restauranteSeleccionado);
             return registrar(ambito, estado, mensaje, new Preparacion(null, respuesta, null), false, restauranteSeleccionado);
         }
@@ -396,7 +396,13 @@ public class RouterConversacional {
         if (lectura == null) lectura = interpretar(mensaje, anterior, ambito.rol());
         if (lectura == null) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "El asistente devolvió una respuesta vacía.");
         Tipo tipo = lectura.tipo() == null ? Tipo.CONSULTA : lectura.tipo();
-        if (anterior == null && tipo == Tipo.CONTINUAR) tipo = Tipo.CONSULTA;
+        if (anterior == null && tipo != Tipo.RESERVA && tipo != Tipo.MOVER_RESERVA && tipo != Tipo.PLATO && tipo != Tipo.ABANDONAR) {
+            tipo = Tipo.CONSULTA;
+        }
+        if (anterior == null && tipo == Tipo.PLATO && ambito.rol().equals("CLIENTE")
+                && !normalizar(mensaje).matches("(?s).*\\b(agotad\\w*|pausa\\w*|desactiv\\w*|reactiv\\w*|disponibilidad|marca\\w*)\\b.*")) {
+            tipo = Tipo.CONSULTA;
+        }
         if (anterior == null && tipo == Tipo.RESERVA
                 && !normalizar(mensaje).matches("(?s).*\\b(reserva\\w*|mesa)\\b.*")) tipo = Tipo.CONSULTA;
         if (tipo == Tipo.CONSULTA) {
@@ -1052,6 +1058,10 @@ public class RouterConversacional {
 
     private static boolean esConsultaDirectaCliente(String mensaje) {
         String texto = normalizar(mensaje);
+        if (!texto.matches("^(agrega|agregame|anade|quita|elimina|pon)\\b.*")
+                && texto.matches("(?s).*\\b(vegan\\w*|vegetarian\\w*|sin gluten|sin lactosa|celiac\\w*|alerg\\w*)\\b.*")) {
+            return true;
+        }
         return !texto.matches("(?s).*(cancel|modific|cambi|[0-9]).*")
                 && texto.matches("(?s).*\\b(?:mi|mis|el|la)\\s+(?:ultimo\\s+|ultima\\s+)?(?:pedido|reserva)s?\\b.*");
     }
