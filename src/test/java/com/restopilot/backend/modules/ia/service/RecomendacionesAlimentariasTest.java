@@ -78,12 +78,16 @@ class RecomendacionesAlimentariasTest {
         var agua = plato(10, 7, "Agua mineral", true);
         agua.setIngredientes("Agua mineral");
         agua.setAlergenos("Sin alérgenos declarados");
-        when(platos.listar(7L, null)).thenReturn(List.of(plato(1, 7, "Ensalada de quinua", true), agua));
+        var chicha = plato(11, 7, "Chicha morada", true);
+        chicha.setIngredientes("Maíz morado, piña y canela");
+        chicha.setAlergenos("Sin alérgenos declarados");
+        when(platos.listar(7L, null)).thenReturn(List.of(plato(1, 7, "Ensalada de quinua", true), agua, chicha));
         var r = servicio.recomendar(7L, VEGANA, List.of());
         assertEquals(ANSWER, r.estado());
         assertTrue(r.mensaje().contains("Ensalada de quinua"));
         assertTrue(r.mensaje().contains("Agua mineral"));
-        assertEquals(2, r.platos().size());
+        assertTrue(r.mensaje().contains("Chicha morada"));
+        assertEquals(3, r.platos().size());
     }
 
     @Test void devuelveSinDatosSiNoHayOpcionesEvaluables() {

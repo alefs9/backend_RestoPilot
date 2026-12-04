@@ -414,6 +414,29 @@ class RouterConversacionalTest {
         verify(reservas, never()).modificarReserva(anyLong(), any(), any());
     }
 
+    @Test
+    void muestraTotalRealDePlatosEnCartaSinTruncarConteoANueve() {
+        var central = new RestauranteResponseDTO(1L, "Central", null, true, true, true, false, null, null);
+        when(restaurantes.consultar(1L)).thenReturn(central);
+        var lista = java.util.stream.IntStream.rangeClosed(1, 12).mapToObj(i -> {
+            var p = new PlatoResponseDTO();
+            p.setId((long) i);
+            p.setRestauranteId(1L);
+            p.setNombre("Plato " + i);
+            p.setDisponible(true);
+            return p;
+        }).toList();
+        when(platos.listar(1L, null)).thenReturn(lista);
+
+        var router = router();
+        var ambito = new ConversacionesAgente.Ambito(3L, "CLIENTE", null);
+        var turno = router.enviar(ambito, null, "Muéstrame la carta", 1L);
+
+        assertTrue(turno.respuesta().mensaje().contains("Encontré 12 opciones en la carta (mostrando las primeras 8)"));
+        assertEquals(8, turno.respuesta().platos().size());
+        verifyNoInteractions(modelo);
+    }
+
     private RouterConversacional router() {
         return router(mock(AgenteClienteService.class));
     }

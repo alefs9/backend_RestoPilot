@@ -129,11 +129,11 @@ final class HerramientasCliente {
 
         String query = normalizar(busqueda).strip();
         var coincidencias = platos.listar(restauranteId, null).stream()
+                .filter(plato -> plato.getRestauranteId() == null || restauranteId.equals(plato.getRestauranteId()))
                 .filter(plato -> query.isEmpty() || normalizar(plato.getNombre()).contains(query)
                         || normalizar(plato.getCategoriaNombre()).contains(query))
                 .sorted(Comparator.comparing(PlatoResponseDTO::getNombre, String.CASE_INSENSITIVE_ORDER)
                         .thenComparing(PlatoResponseDTO::getId))
-                .limit(LIMITE_PLATOS + 1L)
                 .toList();
         if (coincidencias.isEmpty()) {
             return new ChatIAResponseDTO(Estado.NO_DATA, "No encontré platos para esta consulta en la carta seleccionada.");
