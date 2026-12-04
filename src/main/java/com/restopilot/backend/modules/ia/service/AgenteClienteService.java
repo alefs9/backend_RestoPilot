@@ -94,11 +94,11 @@ public class AgenteClienteService {
         if (listado != null) return listado;
         // Las consultas personales no dependen de un restaurante ni del clasificador de IA.
         if (!consulta.matches("(?s).*(cancel|modific|cambi|[0-9]).*")
-                && consulta.matches("(?s).*(mi|mis) (ultimo |ultima )?pedido(s)?.*")) {
+                && consulta.matches("(?s).*\\b(?:mi|mis|el|la)\\s+(?:ultimo\\s+|ultima\\s+)?pedido(?:s)?\\b.*")) {
             return ultimoPedido(clienteId);
         }
         if (!consulta.matches("(?s).*(cancel|modific|cambi|[0-9]).*")
-                && consulta.matches("(?s).*(mi|mis) (ultimo |ultima )?reserva(s)?.*")) {
+                && consulta.matches("(?s).*\\b(?:mi|mis|el|la)\\s+(?:ultimo\\s+|ultima\\s+)?reserva(?:s)?\\b.*")) {
             return ultimaReserva(clienteId);
         }
         var confirmacion = CONFIRMACION.matcher(mensaje.strip());

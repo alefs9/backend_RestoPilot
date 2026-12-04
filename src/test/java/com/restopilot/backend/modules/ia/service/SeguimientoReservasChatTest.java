@@ -41,6 +41,11 @@ class SeguimientoReservasChatTest {
 
         assertEquals("cancelada", flujo.cancelar(9L).reservas().getFirst().estado());
         verify(reservas).cancelarReserva(9L, null);
+
+        var ultima = flujo.consultar("okey quiero ver mi ultima reserva", chat);
+        assertNotNull(ultima);
+        assertEquals(9L, ultima.respuesta().reservas().getFirst().id());
+        assertNull(flujo.consultar("Quiero hacer una reserva", chat));
     }
 
     private static ReservaResponseDTO reserva(Long id, EstadoReserva estado) {

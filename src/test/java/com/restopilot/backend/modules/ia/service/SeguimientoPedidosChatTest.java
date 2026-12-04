@@ -24,6 +24,10 @@ class SeguimientoPedidosChatTest {
 
         var consulta = flujo.consultar("¿Cuál es el estado de mi pedido número 48?", null);
         assertEquals(48L, consulta.respuesta().pedidoId());
+        when(pedidos.getMisPedidos(any())).thenReturn(new PageImpl<>(List.of(pedido)));
+        var natural = flujo.consultar("okey quiero ver mi ultimo pedido", UUID.randomUUID());
+        assertEquals(48L, natural.respuesta().pedidoId());
+        assertEquals(1, natural.respuesta().pedidos().size());
         var solicitud = flujo.consultar("Quiero cancelar mi pedido número 48.", null);
         assertEquals(48L, solicitud.confirmarPedido());
         verify(pedidos, never()).getMisPedidosActivos(any());

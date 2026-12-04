@@ -24,12 +24,14 @@ import org.springframework.stereotype.Service;
 class SeguimientoPedidosChat {
     private static final String NUMERO = "\\s+(?:(?:numero|nro\\.?)\\s+)?#?\\s*(\\d{1,19})";
     private static final Pattern PEDIDO_NUMERO = Pattern.compile("\\bpedido" + NUMERO + "\\b");
+    private static final String PREFIJO = "(?:(?:okey|ok|bueno|vale|entonces|hola|por favor)[, ]+)*";
     private static final Pattern CANCELACION = Pattern.compile(
-            "^(?:(?:quiero|quisiera|puedes) )?(?:confirmar )?(?:cancela|cancelar) (?:mi |el )?"
+            "^" + PREFIJO + "(?:(?:quiero|quisiera|puedes|podrias) )?(?:confirmar )?(?:cancela|cancelar) (?:mi |el )?"
                     + "(?:ultimo )?pedido(?:" + NUMERO + ")?[. !?]*$");
     private static final Pattern ESTADO = Pattern.compile(
-            "^(como va|como esta|donde va|cual es el estado de|dime el estado de|ver|muestrame) "
-                    + "(?:mi |el )?(?:ultimo )?pedido(?:" + NUMERO + ")?[?!. ]*$");
+            "^" + PREFIJO + "(?:(?:quiero|quisiera|puedes|podrias) )?"
+                    + "(como va|como esta|donde va|cual es el estado de|dime el estado de|ver|revisar|consultar|mostrar|muestrame) "
+                    + "(?:mi |mis |el |los )?(?:ultimo[s]? )?pedidos?(?:" + NUMERO + ")?[?!. ]*$");
     private final PedidoService pedidos;
     private final ConversacionesAgente conversaciones;
 

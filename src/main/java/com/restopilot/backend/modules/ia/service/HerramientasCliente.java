@@ -129,21 +129,24 @@ final class HerramientasCliente {
 
         String query = normalizar(busqueda).strip();
         var coincidencias = platos.listar(restauranteId, null).stream()
+                .filter(plato -> plato.getRestauranteId() == null || restauranteId.equals(plato.getRestauranteId()))
                 .filter(plato -> query.isEmpty() || normalizar(plato.getNombre()).contains(query)
                         || normalizar(plato.getCategoriaNombre()).contains(query))
                 .sorted(Comparator.comparing(PlatoResponseDTO::getNombre, String.CASE_INSENSITIVE_ORDER)
                         .thenComparing(PlatoResponseDTO::getId))
-                .limit(LIMITE_PLATOS + 1L)
                 .toList();
         if (coincidencias.isEmpty()) {
             return new ChatIAResponseDTO(Estado.NO_DATA, "No encontré platos para esta consulta en la carta seleccionada.");
         }
-        String detalles = coincidencias.stream().limit(LIMITE_PLATOS).map(this::describirPlato)
-                .collect(Collectors.joining(" "));
-        String aviso = coincidencias.size() > LIMITE_PLATOS ? " Pide un plato o categoría para acotar la búsqueda." : "";
+        int mostrados = Math.min(coincidencias.size(), LIMITE_PLATOS);
+        String detalles = mostrados == 1
+                ? describirPlato(coincidencias.get(0))
+                : "Encontré " + coincidencias.size() + " opciones en la carta"
+                        + (coincidencias.size() > LIMITE_PLATOS ? " (mostrando las primeras " + LIMITE_PLATOS + ")" : "")
+                        + ". Revisa las tarjetas para ver precio, disponibilidad e ingredientes.";
         var tarjetas = coincidencias.stream().limit(LIMITE_PLATOS)
                 .map(plato -> tarjetaCarta(plato, null)).toList();
-        return new ChatIAResponseDTO(Estado.ANSWER, detalles + aviso, null, null, null, null, null, null, tarjetas);
+        return new ChatIAResponseDTO(Estado.ANSWER, detalles, null, null, null, null, null, null, tarjetas);
     }
 
     ChatIAResponseDTO recomendarCarta() {

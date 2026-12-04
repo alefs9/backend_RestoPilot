@@ -41,9 +41,11 @@ class SeguimientoReservasChat {
             case "la quinta", "quinta", "opcion 5" -> 5;
             default -> 0;
         };
-        boolean cancelar = texto.matches("^(quiero )?(cancela|cancelar) (mi |la |esa )?(proxima )?reserva( #?\\d{1,19})?$")
+        var prefijo = "(?:(?:okey|ok|bueno|vale|entonces|hola|por favor)[, ]+)*";
+        boolean cancelar = texto.matches("^" + prefijo + "(?:(?:quiero|quisiera|puedes|podrias) )?(cancela|cancelar) (mi |la |esa )?(proxima |ultima )?reserva( #?\\d{1,19})?$")
                 || texto.equals("cancelala");
-        boolean consultar = texto.matches("^(ver |muestrame |como va |que estado tiene |cual es el estado de )?(mi |mis |la |las )?(proxima[s]? )?reservas?( #?\\d{1,19})?$");
+        boolean consultar = texto.matches("^" + prefijo + "(?:(?:(?:quiero|quisiera|puedes|podrias) )?(?:ver |revisar |consultar |mostrar |mostrarme |muestrame |como va |que estado tiene |cual es el estado de ))(mi |mis |la |las )?(proxima[s]? |ultima[s]? |ultimo )?reservas?( #?\\d{1,19})?$")
+                || texto.matches("^" + prefijo + "(?:(mi |mis |la |las )(proxima[s]? |ultima[s]? |ultimo )?reservas?( #?\\d{1,19})?|reserva #?\\d{1,19})$");
         if (!cancelar && !consultar && posicion == 0) return null;
         try {
             Long id = numero.find() ? Long.valueOf(numero.group(1)) : null;
@@ -57,6 +59,19 @@ class SeguimientoReservasChat {
             } else if (texto.equals("cancelala")) {
                 id = anteriores.stream().filter(ReservaChat::seleccionada).findFirst().map(ReservaChat::id).orElse(null);
                 if (id == null) return null;
+            }
+            if (id == null && !cancelar && texto.matches(".*\\bultim[oa]s?\\b.*")) {
+                var todas = reservas.obtenerMisReservas().stream()
+                        .sorted(Comparator.comparing(ReservaResponseDTO::fecha)
+                                .thenComparing(ReservaResponseDTO::horaInicio)
+                                .thenComparing(ReservaResponseDTO::id).reversed())
+                        .toList();
+                if (todas.isEmpty()) return sinDatos("Todavía no tienes reservas.");
+                var reciente = todas.getFirst();
+                boolean cancelable = (reciente.estado() == EstadoReserva.PENDIENTE || reciente.estado() == EstadoReserva.CONFIRMADA)
+                        && reciente.llegadaRegistradaEn() == null
+                        && !reciente.fecha().atTime(reciente.horaInicio()).isBefore(LocalDateTime.now(reloj));
+                return new Turno(respuesta(reciente, "Tu reserva #" + reciente.id() + " está " + estado(reciente) + ".", cancelable), null);
             }
             if (id == null) {
                 var ahora = LocalDateTime.now(reloj);
