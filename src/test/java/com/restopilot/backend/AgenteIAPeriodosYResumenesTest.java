@@ -222,6 +222,29 @@ class AgenteIAPeriodosYResumenesTest {
     }
 
     @Test
+    void reportaTodosLosHorariosEmpatadosEnPicoDeDemanda() {
+        var fecha = LocalDate.of(2026, 10, 20);
+        prepararDatosVenta(fecha);
+        var extra = new Pedido();
+        extra.setRestaurante(restaurante);
+        extra.setCliente(usuarios.findAll().getFirst());
+        extra.setEstado(EstadoPedido.ENTREGADO);
+        extra.setTipoEntrega(TipoEntrega.SALON);
+        extra.setTotal(new BigDecimal("45.00"));
+        extra.setFechaCreacion(fecha.atTime(18, 30));
+        pedidos.saveAndFlush(extra);
+
+        var jwt = loginAdmin();
+        simularHerramienta("horariosMayorDemanda", "2026-10-20", "2026-10-20");
+        var resp = chat(jwt, Map.of("mensaje", "Horarios de mayor demanda del 2026-10-20 al 2026-10-20"));
+        assertEquals(HttpStatus.OK, resp.getStatusCode());
+        String mensaje = resp.getBody().path("mensaje").asText();
+        assertTrue(mensaje.contains("13:00 - 14:00"));
+        assertTrue(mensaje.contains("18:00 - 19:00"));
+        assertTrue(mensaje.contains("1 pedido(s) cada uno"));
+    }
+
+    @Test
     void recuperaLosRegistrosDetrasDeLaComparacionPorRestauranteYRango() {
         var fecha = LocalDate.of(2026, 10, 15);
         prepararDatosVentaYReserva(fecha);

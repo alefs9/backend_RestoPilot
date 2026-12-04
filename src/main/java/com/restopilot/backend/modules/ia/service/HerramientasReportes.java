@@ -16,6 +16,7 @@ import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 final class HerramientasReportes {
     private final ReporteService reportes;
@@ -169,9 +170,26 @@ final class HerramientasReportes {
             }
             case DEMANDA -> {
                 if (demanda != null && !demanda.isEmpty()) {
-                    var pico = demanda.entrySet().stream().max(Map.Entry.comparingByValue()).orElse(null);
-                    if (pico != null) {
-                        yield String.format("Horarios de mayor demanda: el pico de actividad se registró a las %s con %d pedido(s).", pico.getKey(), pico.getValue());
+                    int maxDemanda = demanda.values().stream()
+                            .filter(Objects::nonNull)
+                            .mapToInt(Integer::intValue)
+                            .max()
+                            .orElse(-1);
+                    if (maxDemanda > 0) {
+                        List<String> picos = demanda.entrySet().stream()
+                                .filter(e -> Objects.equals(e.getValue(), maxDemanda))
+                                .map(Map.Entry::getKey)
+                                .toList();
+                        if (picos.size() == 1) {
+                            yield String.format("Horarios de mayor demanda: el pico de actividad se registró a las %s con %d pedido(s).",
+                                    picos.getFirst(), maxDemanda);
+                        }
+                        if (picos.size() > 1) {
+                            String horariosTexto = String.join(", ", picos.subList(0, picos.size() - 1))
+                                    + " y " + picos.getLast();
+                            yield String.format("Horarios de mayor demanda: los picos de actividad se registraron a las %s con %d pedido(s) cada uno.",
+                                    horariosTexto, maxDemanda);
+                        }
                     }
                 }
                 yield "Horarios de mayor demanda de pedidos del período.";
