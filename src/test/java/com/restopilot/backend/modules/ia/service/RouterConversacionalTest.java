@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.restopilot.backend.modules.catalogo.dto.PlatoResponseDTO;
 import com.restopilot.backend.modules.catalogo.service.PlatoService;
 import com.restopilot.backend.modules.ia.dto.ChatIAResponseDTO;
+import com.restopilot.backend.modules.reportes.dto.TipoReporte;
 import com.restopilot.backend.modules.reservas.dto.MesaDisponibilidadDTO;
 import com.restopilot.backend.modules.reservas.service.ReservaService;
 import com.restopilot.backend.modules.restaurante.dto.RestauranteResponseDTO;
@@ -30,6 +31,7 @@ class RouterConversacionalTest {
     private final ReservaService reservas = mock(ReservaService.class);
     private final PlatoService platos = mock(PlatoService.class);
     private final ConsultaRestauranteService restaurantes = mock(ConsultaRestauranteService.class);
+    private final AgenteIAService administrativo = mock(AgenteIAService.class);
     private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
     private final UUID id = UUID.randomUUID();
     private final StaticListableBeanFactory beans = new StaticListableBeanFactory();
@@ -437,13 +439,35 @@ class RouterConversacionalTest {
         verifyNoInteractions(modelo);
     }
 
+    @Test
+    void consultaAdministrativaRecibeElUltimoRangoDeLaConversacion() {
+        var rango = new RangoReporte(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 15));
+        estado = new ConversacionesAgente.Estado(new ConversacionesAgente.Resumen(id, "Chat", OffsetDateTime.now()),
+                null, null, null, 0, 1L);
+        when(chats.ultimoReporte(any(), eq(id))).thenReturn(rango);
+        interpretar("{\"tipo\":\"CONSULTA\"}", "{}");
+        var datos = new ChatIAResponseDTO.DatosReporte(TipoReporte.PLATOS, rango.inicio(), rango.fin(),
+                "unidades", null, List.of("Lomo saltado (5 unidades)"), null, null, null, null, null);
+        when(administrativo.responderAdministrativo(anyString(), eq(1L), eq(rango)))
+                .thenReturn(new ChatIAResponseDTO(ChatIAResponseDTO.Estado.ANSWER, "Platos del rango", datos));
+
+        var turno = router().enviar(new ConversacionesAgente.Ambito(3L, "DUENO", 1L), id,
+                "Ahora muéstrame los platos más vendidos para el mismo rango", 1L);
+
+        assertEquals("Platos del rango", turno.respuesta().mensaje());
+        assertEquals(rango.inicio(), turno.respuesta().datos().fechaInicio());
+        assertEquals(rango.fin(), turno.respuesta().datos().fechaFin());
+        verify(administrativo).responderAdministrativo(
+                "Ahora muéstrame los platos más vendidos para el mismo rango", 1L, rango);
+    }
+
     private RouterConversacional router() {
         return router(mock(AgenteClienteService.class));
     }
 
     private RouterConversacional router(AgenteClienteService cliente) {
         return new RouterConversacional(beans.getBeanProvider(ChatModel.class), chats, reservas, platos,
-                restaurantes, cliente, mock(AgenteIAService.class), mock(SeguimientoPedidosChat.class), mock(SeguimientoReservasChat.class), mock(OperarPedidosChat.class), mock(OperarReservasChat.class), mock(OperarCartaChat.class), mock(OperarPagosChat.class), mock(ResumenTurnoChat.class), mock(CarritoConversacional.class), mock(CompararPeriodosChat.class), mock(BloquearHorariosChat.class), mock(AvisosOperativosChat.class));
+                restaurantes, cliente, administrativo, mock(SeguimientoPedidosChat.class), mock(SeguimientoReservasChat.class), mock(OperarPedidosChat.class), mock(OperarReservasChat.class), mock(OperarCartaChat.class), mock(OperarPagosChat.class), mock(ResumenTurnoChat.class), mock(CarritoConversacional.class), mock(CompararPeriodosChat.class), mock(BloquearHorariosChat.class), mock(AvisosOperativosChat.class));
     }
 
     private void interpretar(String primero, String segundo) {

@@ -394,7 +394,8 @@ public class RouterConversacional {
         if (tipo == Tipo.CONSULTA) {
             var respuesta = ambito.rol().equals("CLIENTE")
                     ? consultaCliente(mensaje, ambito.usuario(), restauranteSeleccionado)
-                    : administrativo.responderAdministrativo(mensaje, ambito.restaurante());
+                    : administrativo.responderAdministrativo(mensaje, ambito.restaurante(),
+                            id == null ? null : chats.ultimoReporte(ambito, id));
             return registrar(ambito, estado, mensaje, new Preparacion(null, respuesta, null), false, restauranteSeleccionado);
         }
         if (tipo == Tipo.ABANDONAR) {

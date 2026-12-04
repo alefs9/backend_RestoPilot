@@ -46,7 +46,13 @@ public class ConversacionesController {
     @PostMapping("/mensajes")
     public RouterConversacional.Turno enviar(@Valid @RequestBody ChatIARequestDTO solicitud,
                                                @RequestParam(required = false) UUID conversacionId) {
-        return router.enviar(ambito(solicitud.restauranteId()), conversacionId,
+        if (solicitud.conversacionId() != null && conversacionId != null
+                && !solicitud.conversacionId().equals(conversacionId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "El identificador de conversación no coincide entre el cuerpo y la consulta.");
+        }
+        UUID id = solicitud.conversacionId() != null ? solicitud.conversacionId() : conversacionId;
+        return router.enviar(ambito(solicitud.restauranteId()), id,
                 solicitud.mensaje(), solicitud.restauranteId());
     }
 

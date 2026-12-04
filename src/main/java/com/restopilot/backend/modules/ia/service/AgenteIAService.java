@@ -1,6 +1,7 @@
 package com.restopilot.backend.modules.ia.service;
 
 import com.restopilot.backend.modules.ia.dto.ChatIAResponseDTO;
+import com.restopilot.backend.modules.reportes.dto.TipoReporte;
 import com.restopilot.backend.modules.reportes.service.ReporteService;
 import com.restopilot.backend.security.AccesoRestaurante;
 import org.slf4j.Logger;
@@ -37,19 +38,40 @@ public class AgenteIAService {
     }
 
     public ChatIAResponseDTO responderAdministrativo(String mensaje, Long restauranteId) {
+        return responderAdministrativo(mensaje, restauranteId, null);
+    }
+
+    public ChatIAResponseDTO responderAdministrativo(String mensaje, Long restauranteId, RangoReporte rangoAnterior) {
+        boolean referencia = ContextoRangoReportes.referenciaAnterior(mensaje);
+        boolean explicito = ContextoRangoReportes.contieneRangoExplicito(mensaje);
+        boolean usarContexto = referencia && !explicito;
+        if (usarContexto) {
+            if (rangoAnterior == null) {
+                return new ChatIAResponseDTO(ChatIAResponseDTO.Estado.CLARIFICATION_REQUIRED,
+                        "No tengo un rango de fechas previo en esta conversación. "
+                                + "Indica el período con fecha de inicio y fin.");
+            }
+            TipoReporte tipo = ContextoRangoReportes.detectarTipo(mensaje);
+            if (tipo != null) {
+                var herramientas = new HerramientasReportes(reportes, acceso, restauranteId, rangoAnterior, true);
+                return herramientas.consultar(tipo, rangoAnterior.inicio(), rangoAnterior.fin());
+            }
+        }
+
         ChatModel modelo = modelos.getIfAvailable();
         if (modelo == null) {
             throw new FalloChat(HttpStatus.SERVICE_UNAVAILABLE, "AI_UNAVAILABLE",
                     "El asistente administrativo no está disponible.");
         }
 
-        var herramientas = new HerramientasReportes(reportes, acceso, restauranteId);
+        var herramientas = new HerramientasReportes(reportes, acceso, restauranteId,
+                rangoAnterior, usarContexto);
         long inicio = System.nanoTime();
         String respuesta;
         try {
             respuesta = ChatClient.create(modelo).prompt()
-                    .system(INSTRUCCIONES_ADMIN)
-                    .user(mensaje)
+                    .system(instrucciones(rangoAnterior, usarContexto))
+                    .user(mensajeEfectivo(mensaje, rangoAnterior, usarContexto))
                     .tools(herramientas)
                     .call()
                     .content();
@@ -73,6 +95,25 @@ public class AgenteIAService {
             throw falloProveedor();
         }
         return new ChatIAResponseDTO(ChatIAResponseDTO.Estado.ANSWER, respuesta);
+    }
+
+    private String instrucciones(RangoReporte rangoAnterior, boolean usarContexto) {
+        if (!usarContexto || rangoAnterior == null) {
+            return INSTRUCCIONES_ADMIN;
+        }
+        return INSTRUCCIONES_ADMIN
+                + "\nEl último reporte válido de esta conversación usó el rango inclusivo "
+                + rangoAnterior.inicio() + " a " + rangoAnterior.fin()
+                + ". El usuario se refiere a ese mismo rango: usa exactamente esas fechas "
+                + "y no pidas aclaración.";
+    }
+
+    private String mensajeEfectivo(String mensaje, RangoReporte rangoAnterior, boolean usarContexto) {
+        if (!usarContexto || rangoAnterior == null) {
+            return mensaje;
+        }
+        return mensaje + "\n(Rango al que se refiere: " + rangoAnterior.inicio()
+                + " a " + rangoAnterior.fin() + ")";
     }
 
     private FalloChat falloProveedor() {
