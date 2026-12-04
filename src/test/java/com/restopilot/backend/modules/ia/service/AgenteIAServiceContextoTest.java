@@ -90,7 +90,7 @@ class AgenteIAServiceContextoTest {
         for (var tipo : List.of(TipoReporte.PLATOS, TipoReporte.PAGOS, TipoReporte.ATENCIONES, TipoReporte.DEMANDA)) {
             when(reportes.generarReporte(inicio, fin, tipo)).thenReturn(reportePlatos());
             var anterior = new RangoReporte(INICIO, FIN, tipo);
-            var respuesta = servicio().responderAdministrativo("y de marzo a octubre de 2026", RESTAURANTE, anterior);
+            var respuesta = servicio().responderAdministrativo("y de marzo a octube de 2026?", RESTAURANTE, anterior);
             assertEquals(tipo, respuesta.datos().tipo());
             assertEquals(inicio, respuesta.datos().fechaInicio());
             assertEquals(fin, respuesta.datos().fechaFin());
