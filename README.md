@@ -55,6 +55,33 @@ Para añadir atenciones y horarios de mayor demanda, reutiliza
 `HerramientasReportes` y amplía los datos del contrato con los campos del
 reporte correspondiente.
 
+### Contexto temporal entre mensajes
+
+El asistente administrativo conserva el último rango inclusivo aplicado a un
+reporte dentro de la misma conversación. Si el usuario pide «el mismo rango»,
+«las mismas fechas» o «ese mismo período», el siguiente reporte reutiliza ese
+rango aunque cambie la métrica, y la respuesta incluye las fechas efectivas
+en `datos.fechaInicio`, `datos.fechaFin` y en el mensaje. Un rango explícito
+nuevo reemplaza el anterior; si se referencia un período anterior y la
+conversación todavía no tiene uno, el backend responde
+`CLARIFICATION_REQUIRED` pidiendo las fechas.
+
+El contexto se aísla por conversación y restaurante. Para conservarlo, la SPA
+debe enviar el mismo `conversacionId` en todas las solicitudes de un chat,
+tanto las escritas como las transcripciones de voz. La ruta
+`POST /api/ia/conversaciones/mensajes` acepta el identificador en el cuerpo
+(`conversacionId`) o como parámetro de consulta; si se envían ambos, deben
+coincidir. La ruta `POST /api/ia/admin/chat` también acepta `conversacionId`
+en el cuerpo o en la consulta para continuar una conversación existente; si
+se omite, la solicitud es stateless y no puede reutilizar el rango anterior.
+La conversación debe haberse creado previamente con la ruta de conversaciones.
+
+Ejemplo de aceptación: en un mismo chat, «¿Cuál fue el volumen de atención
+del 1 al 15 de noviembre de 2026?» y luego «Ahora muéstrame los platos más
+vendidos para el mismo rango». El segundo reporte usa `2026-11-01` a
+`2026-11-15` y devuelve esas fechas sin pedirlas de nuevo.
+
+
 
 ## Validación
 

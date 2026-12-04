@@ -21,13 +21,22 @@ final class HerramientasReportes {
     private final ReporteService reportes;
     private final AccesoRestaurante acceso;
     private final Long restauranteId;
+    private final RangoReporte rangoAnterior;
+    private final boolean referenciaAnterior;
     private ChatIAResponseDTO resultado;
     private RuntimeException fallo;
 
     HerramientasReportes(ReporteService reportes, AccesoRestaurante acceso, Long restauranteId) {
+        this(reportes, acceso, restauranteId, null, false);
+    }
+
+    HerramientasReportes(ReporteService reportes, AccesoRestaurante acceso, Long restauranteId,
+                         RangoReporte rangoAnterior, boolean referenciaAnterior) {
         this.reportes = reportes;
         this.acceso = acceso;
         this.restauranteId = restauranteId;
+        this.rangoAnterior = rangoAnterior;
+        this.referenciaAnterior = referenciaAnterior;
     }
 
     @Tool(description = "Consulta el ranking de platos vendidos para un período", returnDirect = true)
@@ -61,10 +70,22 @@ final class HerramientasReportes {
     @Tool(description = "Solicita un período cuando falta o es ambiguo", returnDirect = true)
     public boolean aclararPeriodo() {
         if (resultado == null) {
-            resultado = new ChatIAResponseDTO(Estado.CLARIFICATION_REQUIRED,
-                    "Indica un mes con su año o un rango con fecha de inicio y fin.");
+            if (referenciaAnterior && rangoAnterior != null) {
+                resultado = new ChatIAResponseDTO(Estado.CLARIFICATION_REQUIRED,
+                        "El último rango usado fue " + ContextoRangoReportes.describir(rangoAnterior)
+                                + ". Indica qué indicador quieres consultar para ese rango.");
+            } else {
+                resultado = new ChatIAResponseDTO(Estado.CLARIFICATION_REQUIRED,
+                        "Indica un mes con su año o un rango con fecha de inicio y fin.");
+            }
         }
         return true;
+    }
+
+    ChatIAResponseDTO consultar(TipoReporte tipo, LocalDate inicio, LocalDate fin) {
+        consultar(tipo, inicio == null ? null : inicio.toString(), fin == null ? null : fin.toString());
+        if (fallo != null) throw fallo;
+        return resultado;
     }
 
     private void consultar(TipoReporte tipo, String fechaInicio, String fechaFin) {
@@ -75,6 +96,10 @@ final class HerramientasReportes {
             acceso.exigirGestion(restauranteId);
             LocalDate inicio = interpretarFecha(fechaInicio, false);
             LocalDate fin = interpretarFecha(fechaFin, true);
+            if ((inicio == null || fin == null || inicio.isAfter(fin)) && referenciaAnterior && rangoAnterior != null) {
+                inicio = rangoAnterior.inicio();
+                fin = rangoAnterior.fin();
+            }
             if (inicio == null || fin == null || inicio.isAfter(fin)) {
                 aclararPeriodo();
                 return;
@@ -99,10 +124,12 @@ final class HerramientasReportes {
 
             String unidad = tipo == TipoReporte.PLATOS ? "unidades" : null;
             String moneda = tipo == TipoReporte.PAGOS ? "PEN" : null;
+            String rango = "Rango consultado: "
+                    + ContextoRangoReportes.describir(new RangoReporte(inicio, fin)) + ".";
 
             if (sinDatos) {
                 resultado = new ChatIAResponseDTO(Estado.NO_DATA,
-                        "No hay registros para este reporte en el período solicitado.",
+                        "No hay registros para este reporte en el período solicitado. " + rango,
                         new DatosReporte(tipo, inicio, fin, unidad, moneda, null, null, null, null, null, null));
                 return;
             }
@@ -110,7 +137,7 @@ final class HerramientasReportes {
             String mensaje = construirResumen(tipo, platos, pagos, demanda, pedidosAtendidos, reservasCompletadas);
             var datos = new DatosReporte(tipo, inicio, fin, unidad, moneda, platos, pagos, demanda,
                     pedidosAtendidos, reservasCompletadas, volumenAtenciones);
-            resultado = new ChatIAResponseDTO(Estado.ANSWER, mensaje, datos);
+            resultado = new ChatIAResponseDTO(Estado.ANSWER, mensaje + " " + rango, datos);
         } catch (RuntimeException ex) {
             fallo = ex;
         }

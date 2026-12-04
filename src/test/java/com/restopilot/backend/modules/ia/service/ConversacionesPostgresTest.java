@@ -2,6 +2,9 @@ package com.restopilot.backend.modules.ia.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.restopilot.backend.modules.ia.dto.ChatIAResponseDTO;
+import com.restopilot.backend.modules.reportes.dto.TipoReporte;
+import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -57,6 +60,49 @@ class ConversacionesPostgresTest {
         }
         assertThrows(ResponseStatusException.class, () -> chats.abrir(ambito, id));
     }
+
+    @Test
+    void recuperaElUltimoRangoDeReporteSinMezclarCuentasNiRestaurantes() {
+        var dataSource = new DriverManagerDataSource(System.getenv("RESTOPILOT_CHAT_TEST_JDBC"),
+                System.getenv("RESTOPILOT_CHAT_TEST_USER"), System.getenv("RESTOPILOT_CHAT_TEST_PASSWORD"));
+        var jdbc = new JdbcTemplate(dataSource);
+        var tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        var chats = new ConversacionesAgente(jdbc, new ObjectMapper().findAndRegisterModules());
+        var ambito = new ConversacionesAgente.Ambito(874324L, "DUENO", 8765L);
+        var otraCuenta = new ConversacionesAgente.Ambito(874325L, "DUENO", 8765L);
+        var otroRestaurante = new ConversacionesAgente.Ambito(874324L, "DUENO", 9999L);
+        var inicio = LocalDate.of(2026, 11, 1);
+        var fin = LocalDate.of(2026, 11, 15);
+
+        var id = tx.execute(status -> {
+            var datos = new ChatIAResponseDTO.DatosReporte(
+                    TipoReporte.PLATOS,
+                    inicio, fin, "unidades", null, List.of("Lomo saltado (5 unidades)"),
+                    null, null, null, null, null);
+            var respuesta = new ChatIAResponseDTO(ChatIAResponseDTO.Estado.ANSWER, "Platos del período.", datos);
+            return chats.guardar(ambito, null, "Platos más vendidos", respuesta, null, null, false, 8765L);
+        });
+        try {
+            assertEquals(new RangoReporte(inicio, fin), chats.ultimoReporte(ambito, id));
+            assertThrows(ResponseStatusException.class, () -> chats.ultimoReporte(otraCuenta, id));
+            assertThrows(ResponseStatusException.class, () -> chats.ultimoReporte(otroRestaurante, id));
+
+            var nuevoInicio = LocalDate.of(2026, 12, 1);
+            var nuevoFin = LocalDate.of(2026, 12, 10);
+            tx.executeWithoutResult(status -> {
+                var anterior = chats.estado(ambito, id, false);
+                var datos = new ChatIAResponseDTO.DatosReporte(
+                        TipoReporte.PAGOS,
+                        nuevoInicio, nuevoFin, null, "PEN", null, null, null, null, null, null);
+                var respuesta = new ChatIAResponseDTO(ChatIAResponseDTO.Estado.ANSWER, "Pagos del período.", datos);
+                chats.guardar(ambito, anterior, "Pagos del nuevo rango", respuesta, null, null, false, 8765L);
+            });
+            assertEquals(new RangoReporte(nuevoInicio, nuevoFin), chats.ultimoReporte(ambito, id));
+        } finally {
+            chats.eliminar(ambito, id);
+        }
+    }
+
     @Test
     void venceElBorradorAntesQueElHistorial() {
         var dataSource = new DriverManagerDataSource(System.getenv("RESTOPILOT_CHAT_TEST_JDBC"),
