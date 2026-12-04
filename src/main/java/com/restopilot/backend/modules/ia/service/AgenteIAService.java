@@ -42,6 +42,16 @@ public class AgenteIAService {
     }
 
     public ChatIAResponseDTO responderAdministrativo(String mensaje, Long restauranteId, RangoReporte rangoAnterior) {
+        if (ContextoRangoReportes.soloPeriodo(mensaje) && rangoAnterior != null && rangoAnterior.tipo() != null) {
+            var periodo = ContextoRangoReportes.leerPeriodo(mensaje);
+            if (periodo == null || periodo.inicio().isAfter(periodo.fin())) {
+                return new ChatIAResponseDTO(ChatIAResponseDTO.Estado.CLARIFICATION_REQUIRED,
+                        "Indica un mes con su año o un rango válido con fecha de inicio y fin.");
+            }
+            var herramientas = new HerramientasReportes(reportes, acceso, restauranteId);
+            return herramientas.consultar(rangoAnterior.tipo(), periodo.inicio(), periodo.fin());
+        }
+
         boolean referencia = ContextoRangoReportes.referenciaAnterior(mensaje);
         boolean explicito = ContextoRangoReportes.contieneRangoExplicito(mensaje);
         boolean usarContexto = referencia && !explicito;
@@ -52,6 +62,7 @@ public class AgenteIAService {
                                 + "Indica el período con fecha de inicio y fin.");
             }
             TipoReporte tipo = ContextoRangoReportes.detectarTipo(mensaje);
+            if (tipo == null) tipo = rangoAnterior.tipo();
             if (tipo != null) {
                 var herramientas = new HerramientasReportes(reportes, acceso, restauranteId, rangoAnterior, true);
                 return herramientas.consultar(tipo, rangoAnterior.inicio(), rangoAnterior.fin());

@@ -90,7 +90,7 @@ class AgenteIAContextoRangoHttpTest {
         when(chats.ultimoReporte(any(), eq(conversacionId))).thenAnswer(invocation -> {
             var respuesta = ultimaRespuesta.get();
             var datos = respuesta == null ? null : respuesta.datos();
-            return datos == null ? null : new RangoReporte(datos.fechaInicio(), datos.fechaFin());
+            return datos == null ? null : new RangoReporte(datos.fechaInicio(), datos.fechaFin(), datos.tipo());
         });
         when(chats.estado(any(), eq(conversacionId), eq(false))).thenAnswer(invocation ->
                 new ConversacionesAgente.Estado(
@@ -141,6 +141,21 @@ class AgenteIAContextoRangoHttpTest {
         assertEquals(FIN.toString(), segundo.getBody().at("/respuesta/datos/fechaFin").asText());
         assertTrue(segundo.getBody().at("/respuesta/mensaje").asText().contains("2026-11-01 a 2026-11-15"));
         assertEquals(id.toString(), segundo.getBody().path("conversacionId").asText());
+
+        var marzo = LocalDate.of(2026, 3, 1);
+        var octubre = LocalDate.of(2026, 10, 31);
+        when(reportes.generarReporte(marzo, octubre, TipoReporte.PLATOS))
+                .thenReturn(new ReporteResponseDTO("ok", List.of("Lomo saltado (8 unidades)"),
+                        null, null, null, null));
+        var tercero = http.postForEntity(MENSAJES, new HttpEntity<>(Map.of(
+                "mensaje", "y de marzo a octubre de 2026",
+                "restauranteId", restaurante.getId(),
+                "conversacionId", id.toString()), headers(jwt)), JsonNode.class);
+        assertEquals(HttpStatus.OK, tercero.getStatusCode());
+        assertEquals(id.toString(), tercero.getBody().path("conversacionId").asText());
+        assertEquals("PLATOS", tercero.getBody().at("/respuesta/datos/tipo").asText());
+        assertEquals(marzo.toString(), tercero.getBody().at("/respuesta/datos/fechaInicio").asText());
+        assertEquals(octubre.toString(), tercero.getBody().at("/respuesta/datos/fechaFin").asText());
     }
 
     @Test
