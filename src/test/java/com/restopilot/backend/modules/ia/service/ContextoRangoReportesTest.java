@@ -55,4 +55,12 @@ class ContextoRangoReportesTest {
                 ContextoRangoReportes.describir(new RangoReporte(
                         LocalDate.of(2026, 11, 30), LocalDate.of(2026, 12, 2))));
     }
+    @Test
+    void soloCorrigeMesesCuandoLaFraseEsUnPeriodoCompleto() {
+        assertTrue(ContextoRangoReportes.soloPeriodo("¿Y de marzo a octube de 2026?"));
+        assertEquals(java.time.LocalDate.of(2026, 10, 31),
+                ContextoRangoReportes.leerPeriodo("¿Y de marzo a octube de 2026?").fin());
+        assertFalse(ContextoRangoReportes.soloPeriodo("Pagos de marzo a octube de 2026"));
+        assertFalse(ContextoRangoReportes.soloPeriodo("de judio de 2026"));
+    }
 }

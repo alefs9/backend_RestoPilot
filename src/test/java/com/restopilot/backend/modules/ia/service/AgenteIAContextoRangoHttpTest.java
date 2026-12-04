@@ -109,10 +109,14 @@ class AgenteIAContextoRangoHttpTest {
                     || opciones.getToolCallbacks().isEmpty()) {
                 return new ChatResponse(List.of(new Generation(new AssistantMessage("{\"tipo\":\"CONSULTA\"}"))));
             }
+            boolean anual = prompt.getUserMessage().getText().contains("enero a diciembre");
+            var nombre = anual ? "platosMasVendidos" : "volumenAtencion";
             var herramienta = opciones.getToolCallbacks().stream()
-                    .filter(tool -> "volumenAtencion".equals(tool.getToolDefinition().name()))
+                    .filter(tool -> nombre.equals(tool.getToolDefinition().name()))
                     .findFirst().orElseThrow();
-            herramienta.call("{\"fechaInicio\":\"2026-11-01\",\"fechaFin\":\"2026-11-15\"}");
+            herramienta.call(anual
+                    ? "{\"fechaInicio\":\"2026-01-01\",\"fechaFin\":\"2026-12-31\"}"
+                    : "{\"fechaInicio\":\"2026-11-01\",\"fechaFin\":\"2026-11-15\"}");
             return new ChatResponse(List.of(new Generation(new AssistantMessage("Respuesta simulada"))));
         });
     }
@@ -142,20 +146,37 @@ class AgenteIAContextoRangoHttpTest {
         assertTrue(segundo.getBody().at("/respuesta/mensaje").asText().contains("2026-11-01 a 2026-11-15"));
         assertEquals(id.toString(), segundo.getBody().path("conversacionId").asText());
 
+    }
+
+    @Test
+    void conservaPlatosCuandoElSegundoMensajeSoloCambiaElPeriodo() {
+        var jwt = loginAdmin();
+        when(reportes.generarReporte(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31), TipoReporte.PLATOS))
+                .thenReturn(new ReporteResponseDTO("ok", List.of("Pescado a la plancha (13 unidades)"),
+                        null, null, null, null));
+        var primero = http.postForEntity(MENSAJES, new HttpEntity<>(Map.of(
+                "mensaje", "¿Qué platos se vendieron más de enero a diciembre de 2026?",
+                "restauranteId", restaurante.getId()), headers(jwt)), JsonNode.class);
+        assertEquals(HttpStatus.OK, primero.getStatusCode());
+        assertEquals("PLATOS", primero.getBody().at("/respuesta/datos/tipo").asText());
+        assertEquals("2026-01-01", primero.getBody().at("/respuesta/datos/fechaInicio").asText());
+        assertEquals("2026-12-31", primero.getBody().at("/respuesta/datos/fechaFin").asText());
+        var id = UUID.fromString(primero.getBody().path("conversacionId").asText());
+
         var marzo = LocalDate.of(2026, 3, 1);
         var octubre = LocalDate.of(2026, 10, 31);
         when(reportes.generarReporte(marzo, octubre, TipoReporte.PLATOS))
                 .thenReturn(new ReporteResponseDTO("ok", List.of("Lomo saltado (8 unidades)"),
                         null, null, null, null));
-        var tercero = http.postForEntity(MENSAJES, new HttpEntity<>(Map.of(
-                "mensaje", "y de marzo a octubre de 2026",
+        var segundo = http.postForEntity(MENSAJES, new HttpEntity<>(Map.of(
+                "mensaje", "y de marzo a octube de 2026?",
                 "restauranteId", restaurante.getId(),
                 "conversacionId", id.toString()), headers(jwt)), JsonNode.class);
-        assertEquals(HttpStatus.OK, tercero.getStatusCode());
-        assertEquals(id.toString(), tercero.getBody().path("conversacionId").asText());
-        assertEquals("PLATOS", tercero.getBody().at("/respuesta/datos/tipo").asText());
-        assertEquals(marzo.toString(), tercero.getBody().at("/respuesta/datos/fechaInicio").asText());
-        assertEquals(octubre.toString(), tercero.getBody().at("/respuesta/datos/fechaFin").asText());
+        assertEquals(HttpStatus.OK, segundo.getStatusCode());
+        assertEquals(id.toString(), segundo.getBody().path("conversacionId").asText());
+        assertEquals("PLATOS", segundo.getBody().at("/respuesta/datos/tipo").asText());
+        assertEquals(marzo.toString(), segundo.getBody().at("/respuesta/datos/fechaInicio").asText());
+        assertEquals(octubre.toString(), segundo.getBody().at("/respuesta/datos/fechaFin").asText());
     }
 
     @Test

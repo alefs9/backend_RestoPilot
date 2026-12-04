@@ -30,7 +30,7 @@ final class ContextoRangoReportes {
 
     private static final List<String> MESES = List.of("enero", "febrero", "marzo", "abril", "mayo", "junio",
             "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre");
-    private static final String MES = "(" + String.join("|", MESES) + ")";
+    private static final String MES = "([a-z]{3,11})";
     private static final String PREFIJO = "^¿?\\s*(?:(?:y|ahora)\\s+)?";
     private static final String SUFIJO = "[.!?]*$";
 
@@ -59,8 +59,13 @@ final class ContextoRangoReportes {
 
     static boolean soloPeriodo(String mensaje) {
         String texto = periodoNormalizado(mensaje);
-        return MESES_COMPLETOS.matcher(texto).matches() || DIAS_DEL_MES.matcher(texto).matches()
-                || FECHAS_ISO.matcher(texto).matches();
+        var meses = MESES_COMPLETOS.matcher(texto);
+        if (meses.matches() && numeroMes(meses.group(1)) > 0
+                && (meses.group(3) == null || numeroMes(meses.group(3)) > 0)) return true;
+        var dias = DIAS_DEL_MES.matcher(texto);
+        if (dias.matches() && numeroMes(dias.group(5)) > 0
+                && (dias.group(2) == null || numeroMes(dias.group(2)) > 0)) return true;
+        return FECHAS_ISO.matcher(texto).matches();
     }
 
     static RangoReporte leerPeriodo(String mensaje) {
@@ -74,16 +79,16 @@ final class ContextoRangoReportes {
                 String anioFin = meses.group(4) == null ? anioInicio : meses.group(4);
                 if (anioInicio == null) return null;
                 String mesFin = meses.group(3) == null ? meses.group(1) : meses.group(3);
-                var inicio = YearMonth.of(Integer.parseInt(anioInicio), MESES.indexOf(meses.group(1)) + 1);
-                var fin = YearMonth.of(Integer.parseInt(anioFin), MESES.indexOf(mesFin) + 1);
+                var inicio = YearMonth.of(Integer.parseInt(anioInicio), numeroMes(meses.group(1)));
+                var fin = YearMonth.of(Integer.parseInt(anioFin), numeroMes(mesFin));
                 return new RangoReporte(inicio.atDay(1), fin.atEndOfMonth());
             }
             if (dias.matches()) {
                 int anioFin = Integer.parseInt(dias.group(6));
                 int anioInicio = dias.group(3) == null ? anioFin : Integer.parseInt(dias.group(3));
                 String mesInicio = dias.group(2) == null ? dias.group(5) : dias.group(2);
-                var inicio = YearMonth.of(anioInicio, MESES.indexOf(mesInicio) + 1);
-                var fin = YearMonth.of(anioFin, MESES.indexOf(dias.group(5)) + 1);
+                var inicio = YearMonth.of(anioInicio, numeroMes(mesInicio));
+                var fin = YearMonth.of(anioFin, numeroMes(dias.group(5)));
                 return new RangoReporte(inicio.atDay(Integer.parseInt(dias.group(1))),
                         fin.atDay(Integer.parseInt(dias.group(4))));
             }
@@ -94,6 +99,31 @@ final class ContextoRangoReportes {
             return null;
         }
         return null;
+    }
+
+    private static int numeroMes(String texto) {
+        int exacto = MESES.indexOf(texto);
+        if (exacto >= 0) return exacto + 1;
+        int candidato = 0;
+        for (int i = 0; i < MESES.size(); i++) {
+            if (!aUnaEdicion(texto, MESES.get(i))) continue;
+            if (candidato != 0) return 0;
+            candidato = i + 1;
+        }
+        return candidato;
+    }
+
+    private static boolean aUnaEdicion(String texto, String mes) {
+        if (texto.length() > mes.length()) return aUnaEdicion(mes, texto);
+        if (mes.length() - texto.length() > 1) return false;
+        int i = 0;
+        while (i < texto.length() && texto.charAt(i) == mes.charAt(i)) i++;
+        if (mes.length() != texto.length()) return texto.regionMatches(i, mes, i + 1, texto.length() - i);
+        if (i == texto.length()) return false;
+        if (texto.regionMatches(i + 1, mes, i + 1, texto.length() - i - 1)) return true;
+        return i + 1 < texto.length() && texto.charAt(i) == mes.charAt(i + 1)
+                && texto.charAt(i + 1) == mes.charAt(i)
+                && texto.regionMatches(i + 2, mes, i + 2, texto.length() - i - 2);
     }
 
     private static String periodoNormalizado(String mensaje) {
