@@ -8,6 +8,7 @@ El router de Spring interpreta el turno, conserva el borrador y ejecuta las regl
 - Pedir solo datos que falten. Una corrección conserva los datos que el usuario no cambió y vuelve a validar los afectados.
 - Las tarjetas y los mensajes admiten selección por clic, nombre o número cuando hay opciones. Los resúmenes anteriores quedan como referencia. Solo el vigente puede ejecutarse.
 - El contexto del borrador caduca tras 30 minutos sin actividad de la tarea. El historial privado se conserva durante 90 días sin actividad. La voz y el texto comparten la transcripción y el borrador. El audio no se almacena.
+- El asistente administrativo conserva el último rango de fechas aplicado a un reporte. «El mismo rango», «las mismas fechas» o «ese mismo período» reutilizan ese rango aunque cambie la métrica, y la respuesta muestra las fechas efectivas. Un rango explícito nuevo lo reemplaza; sin rango previo se piden las fechas. El contexto se aísla por conversación y restaurante, por lo que la voz y el texto deben enviar el mismo `conversacionId`.
 
 ## Cliente
 
