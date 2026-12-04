@@ -148,7 +148,7 @@ final class HerramientasReportes {
                             .mapToInt(Integer::intValue)
                             .max()
                             .orElse(-1);
-                    if (maxDemanda >= 0) {
+                    if (maxDemanda > 0) {
                         List<String> picos = demanda.entrySet().stream()
                                 .filter(e -> Objects.equals(e.getValue(), maxDemanda))
                                 .map(Map.Entry::getKey)
