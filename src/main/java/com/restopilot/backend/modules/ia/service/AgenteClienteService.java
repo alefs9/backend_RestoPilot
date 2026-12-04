@@ -104,6 +104,12 @@ public class AgenteClienteService {
         var confirmacion = CONFIRMACION.matcher(mensaje.strip());
         if (confirmacion.matches()) return cancelarPedido(confirmacion.group(1));
 
+        if (!consulta.matches("(?s).*\\b(sin|alerg\\w*|gluten|lact\\w*|mani|cacahuat\\w*|huevo\\w*|soja|soya|pescado|marisco\\w*|sesamo|ajonjoli|frutos secos|compatible|apto|es vegano|es vegetariano)\\b.*")
+                && consulta.matches("^¿?(?:(?:okey|ok|bueno|por favor|hola)[, ]+)*(?:de toda la carta[, ]+)?(?:(?:quiero|quisiera|puedes|podrias) )?(?:(?:dame|darme|muestra|muestrame|ver|recomienda|recomiendame|que|cuales son|algo) )?(?:todas? )?(?:las? |los? |algunas? )?(?:recomendaciones?(?: de)? |opciones?(?: de)? )?(?:platos? |opciones? |comida )?(vegan[oa]s?|vegetarian[oa]s?)(?: (?:tienes|hay|disponibles|en la carta|del menu|de la carta))?[?!. ]*$")) {
+            var pref = consulta.contains("vegan") ? PreferenciaAlimentaria.VEGANA : PreferenciaAlimentaria.VEGETARIANA;
+            return new RecomendacionesAlimentarias(restaurantes, platos).recomendar(restauranteId, pref, java.util.List.of());
+        }
+
         var modelo = modelos.getIfAvailable();
         if (modelo == null) {
             throw new AgenteIAService.FalloChat(HttpStatus.SERVICE_UNAVAILABLE,

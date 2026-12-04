@@ -440,6 +440,37 @@ class RouterConversacionalTest {
     }
 
     @Test
+    void recomendacionesVeganasDelClienteNoCaenEnQueAccionQuieresPrepararAunqueHayaBorrador() {
+        var central = new RestauranteResponseDTO(1L, "Central", null, true, true, true, false, null, null);
+        when(restaurantes.consultar(1L)).thenReturn(central);
+        var ensalada = new PlatoResponseDTO();
+        ensalada.setId(5L);
+        ensalada.setRestauranteId(1L);
+        ensalada.setNombre("Ensalada de quinua");
+        ensalada.setPrecio(new java.math.BigDecimal("24.00"));
+        ensalada.setIngredientes("Quinua, palta, tomate, pepino, lechuga y limón");
+        ensalada.setAlergenos("Sin alérgenos declarados");
+        ensalada.setDisponible(true);
+        when(platos.listar(1L, null)).thenReturn(List.of(ensalada));
+
+        var servicioCliente = new AgenteClienteService(beans.getBeanProvider(ChatModel.class),
+                null, null, restaurantes, platos, null);
+        var router = router(servicioCliente);
+        var ambito = new ConversacionesAgente.Ambito(3L, "CLIENTE", null);
+
+        for (String frase : List.of(
+                "Dame todas las recomendaciones de platos veganos",
+                "dame todas las opciones veganas",
+                "platos veganos")) {
+            var turno = router.enviar(ambito, id, frase, 1L);
+            assertEquals(ChatIAResponseDTO.Estado.ANSWER, turno.respuesta().estado());
+            assertTrue(turno.respuesta().mensaje().contains("Ensalada de quinua"));
+            assertEquals(1, turno.respuesta().platos().size());
+        }
+        verifyNoInteractions(modelo);
+    }
+
+    @Test
     void consultaAdministrativaRecibeElUltimoRangoDeLaConversacion() {
         var rango = new RangoReporte(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 15));
         estado = new ConversacionesAgente.Estado(new ConversacionesAgente.Resumen(id, "Chat", OffsetDateTime.now()),

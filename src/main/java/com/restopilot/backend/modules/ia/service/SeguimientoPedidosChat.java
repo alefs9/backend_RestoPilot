@@ -73,7 +73,10 @@ class SeguimientoPedidosChat {
             }
             var pedido = pedidos.getById(elegido);
             if (!cancelar) {
-                return new Turno(respuesta(pedido, "Tu pedido #" + elegido + " está " + estado(pedido) + ".",
+                String mensajeEstado = pedido.estado() == EstadoPedido.CANCELADO
+                        ? "Tu pedido #" + elegido + " ya se encontraba cancelado anteriormente."
+                        : "Tu pedido #" + elegido + " tiene estado actual: " + estado(pedido) + ".";
+                return new Turno(respuesta(pedido, mensajeEstado,
                         pedido.estado() == EstadoPedido.PENDIENTE), null);
             }
             try {
