@@ -17,7 +17,9 @@ class AgenteClienteContextoTest {
         var servicio = new AgenteClienteService(null, pedidos, null, null, null, null);
         var respuesta = servicio.responder("Cual es el estado de mi ultimo pedido?", 7L, null);
         assertEquals(ChatIAResponseDTO.Estado.NO_DATA, respuesta.estado());
-        verify(pedidos).findByClienteId(eq(7L), any());
+        var respuestaNatural = servicio.responder("okey quiero ver mi ultimo pedido", 7L, null);
+        assertEquals(ChatIAResponseDTO.Estado.NO_DATA, respuestaNatural.estado());
+        verify(pedidos, times(2)).findByClienteId(eq(7L), any());
     }
     @Test void reservaPropiaSinRestauranteNiModelo() {
         var reservas = mock(ReservaRepository.class);

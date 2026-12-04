@@ -13,7 +13,7 @@ import java.util.Objects;
 import java.util.stream.Collectors;
 
 final class RecomendacionesAlimentarias {
-    private static final int LIMITE = 3;
+    private static final int LIMITE = 8;
     private final EvaluadorAlimentario evaluador = new EvaluadorAlimentario();
     private final ConsultaRestauranteService restaurantes;
     private final PlatoService platos;
@@ -75,8 +75,8 @@ final class RecomendacionesAlimentarias {
                     : preferencia == PreferenciaAlimentaria.VEGANA ? "vegana" : "para tu consulta")
                 : "Te propongo estas opciones " + preferenciaTexto;
         String cierre = compatibles.size() > LIMITE
-                ? "Estas son tres opciones para empezar. Puedes preguntarme por un plato concreto para conocerlo mejor."
-                : "¿Cuál te llama más la atención? Puedes preguntarme por sus ingredientes indicando el nombre del plato.";
+                ? "Estas son las primeras " + LIMITE + " opciones. Puedes preguntarme por un plato concreto para conocerlo mejor."
+                : "¿Cuál te llama más la atención? Puedes preguntarme por sus ingredientes o agregarlo desde su tarjeta.";
         String cuidado = exclusiones.isEmpty()
                 ? "Si tienes alguna alergia, confirma la preparación con el restaurante: la carta no certifica ausencia de trazas ni contaminación cruzada."
                 : "Para tus restricciones, confirma la preparación con el restaurante: la carta no certifica ausencia de trazas ni contaminación cruzada.";
@@ -97,11 +97,6 @@ final class RecomendacionesAlimentarias {
     private String describir(PlatoResponseDTO plato) {
         String precio = plato.getPrecio() == null ? "Consulta el precio con el restaurante"
                 : "S/ " + plato.getPrecio().setScale(2, java.math.RoundingMode.HALF_UP).toPlainString();
-        String alergenos = plato.getAlergenos().strip();
-        boolean sinDeclarados = alergenos.toLowerCase(java.util.Locale.ROOT)
-                .matches("(ninguno|ninguna|sin alérgenos declarados|sin alergenos declarados|no declarados)" );
-        return plato.getNombre() + " - " + precio + "\n"
-                + "Lleva " + plato.getIngredientes().strip() + "."
-                + (sinDeclarados ? "" : "\nAlérgenos registrados: " + alergenos + ".");
+        return plato.getNombre() + " - " + precio;
     }
 }

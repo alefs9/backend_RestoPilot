@@ -380,10 +380,15 @@ public class RouterConversacional {
                     : cliente.datosRestaurante("HORARIO", restauranteSeleccionado);
             return registrar(ambito, estado, mensaje, new Preparacion(null, respuesta, null), false, restauranteSeleccionado);
         }
+        if (ambito.rol().equals("CLIENTE") && anterior == null && esConsultaDirectaCliente(mensaje)) {
+            var respuesta = consultaCliente(mensaje, ambito.usuario(), restauranteSeleccionado);
+            return registrar(ambito, estado, mensaje, new Preparacion(null, respuesta, null), false, restauranteSeleccionado);
+        }
         var lectura = interpretarContinuacion(mensaje, anterior, id);
         if (lectura == null) lectura = interpretar(mensaje, anterior, ambito.rol());
         if (lectura == null) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "El asistente devolvió una respuesta vacía.");
         Tipo tipo = lectura.tipo() == null ? Tipo.CONSULTA : lectura.tipo();
+        if (anterior == null && tipo == Tipo.CONTINUAR) tipo = Tipo.CONSULTA;
         if (anterior == null && tipo == Tipo.RESERVA
                 && !normalizar(mensaje).matches("(?s).*\\b(reserva\\w*|mesa)\\b.*")) tipo = Tipo.CONSULTA;
         if (tipo == Tipo.CONSULTA) {
@@ -1034,6 +1039,12 @@ public class RouterConversacional {
         var exactos = elementos.stream().filter(item -> normalizar(obtenerNombre.apply(item)).equals(texto)).toList();
         return exactos.isEmpty() ? elementos.stream().filter(item -> normalizar(obtenerNombre.apply(item)).contains(texto))
                 .toList() : exactos;
+    }
+
+    private static boolean esConsultaDirectaCliente(String mensaje) {
+        String texto = normalizar(mensaje);
+        return !texto.matches("(?s).*(cancel|modific|cambi|[0-9]).*")
+                && texto.matches("(?s).*\\b(?:mi|mis|el|la)\\s+(?:ultimo\\s+|ultima\\s+)?(?:pedido|reserva)s?\\b.*");
     }
 
     private static String normalizar(String texto) {

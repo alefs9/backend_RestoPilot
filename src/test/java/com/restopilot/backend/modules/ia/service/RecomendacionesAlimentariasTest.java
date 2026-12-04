@@ -56,7 +56,7 @@ class RecomendacionesAlimentariasTest {
         var r = servicio.recomendar(7L, VEGANA, List.of(MANI));
         assertEquals(ANSWER, r.estado());
         assertTrue(r.mensaje().contains("Bowl - S/ 18.50"));
-        assertTrue(r.mensaje().contains("quinua, tomate, limón"));
+        assertTrue(r.platos().get(0).ingredientes().contains("quinua, tomate, limón"));
         for (String nombre : List.of("Ajeno", "Agotado", "Desconocido", "Pollo")) assertFalse(r.mensaje().contains(nombre));
         assertTrue(r.mensaje().contains("no certifica ausencia de trazas"));
         verify(platos).listar(7L, null);
@@ -66,11 +66,24 @@ class RecomendacionesAlimentariasTest {
         local(true);
         var carta = new ArrayList<PlatoResponseDTO>();
         for (int i = 0; i < 10; i++) carta.add(plato(i, 7, "Agotado " + i, false));
-        for (int i = 0; i < 9; i++) carta.add(plato(i + 20, 7, "Bowl " + i, true));
+        for (int i = 0; i < 10; i++) carta.add(plato(i + 20, 7, "Bowl " + i, true));
         when(platos.listar(7L, null)).thenReturn(carta);
         var r = servicio.recomendar(7L, VEGANA, List.of());
-        assertTrue(r.mensaje().contains("Bowl 0")); assertTrue(r.mensaje().contains("Bowl 2"));
-        assertFalse(r.mensaje().contains("Bowl 3")); assertTrue(r.mensaje().contains("tres opciones"));
+        assertTrue(r.mensaje().contains("Bowl 0")); assertTrue(r.mensaje().contains("Bowl 7"));
+        assertFalse(r.mensaje().contains("Bowl 8")); assertTrue(r.mensaje().contains("primeras 8 opciones"));
+    }
+
+    @Test void incluyeAguaMineralEnRecomendacionesVeganas() {
+        local(true);
+        var agua = plato(10, 7, "Agua mineral", true);
+        agua.setIngredientes("Agua mineral");
+        agua.setAlergenos("Sin alérgenos declarados");
+        when(platos.listar(7L, null)).thenReturn(List.of(plato(1, 7, "Ensalada de quinua", true), agua));
+        var r = servicio.recomendar(7L, VEGANA, List.of());
+        assertEquals(ANSWER, r.estado());
+        assertTrue(r.mensaje().contains("Ensalada de quinua"));
+        assertTrue(r.mensaje().contains("Agua mineral"));
+        assertEquals(2, r.platos().size());
     }
 
     @Test void devuelveSinDatosSiNoHayOpcionesEvaluables() {
